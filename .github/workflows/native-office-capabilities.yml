@@ -1,0 +1,122 @@
+name: Windows source QA for documents and local browser
+
+on:
+  push:
+    branches: [codex/aios-office-18-hostcheck]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-source-qa:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+      QWENPAW_TELEMETRY_DISABLED: '1'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0cdcaa597a2aa1e31d0581b34dd65680dfcd1f02
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.9'
+          enable-cache: false
+      - name: Prepare the reviewed upstream runtime and local converter
+        run: |
+          if ((git rev-parse HEAD) -ne '0cdcaa597a2aa1e31d0581b34dd65680dfcd1f02') { throw 'Unexpected source revision.' }
+          python scripts/prepare-office-component.py --version 2.3.0.post1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/prepare-office-assets.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Create the managed environment from the verified local wheels
+        run: |
+          $wheelhouse = (Resolve-Path 'apps/zhizaoyunAIOS/runtime/cache/wheels').Path
+          $lock = Get-Content apps/zhizaoyunAIOS/office-windows.lock.json -Raw | ConvertFrom-Json
+          $office = (Resolve-Path ("apps/zhizaoyunAIOS/runtime/office-build/libreoffice-" + $lock.version)).Path
+          $suite = Join-Path $env:RUNNER_TEMP 'aios-doc-source'
+          $python = Join-Path $suite 'venv/Scripts/python.exe'
+          $font = Join-Path $office 'share/fonts/truetype/NotoSansSC.ttf'
+          $soffice = Join-Path $office 'program/soffice.com'
+          if (!(Test-Path -LiteralPath $soffice -PathType Leaf)) { throw 'Verified source payload did not supply the converter.' }
+          $fontHash = (Get-FileHash -LiteralPath $font -Algorithm SHA256).Hash
+          if ($fontHash -ne 'a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da') { throw 'Unverified Chinese font.' }
+          $fontFolder = New-Item -ItemType Directory -Force 'extras/libreoffice/share/fonts/truetype'
+          Copy-Item -LiteralPath $font -Destination (Join-Path $fontFolder.FullName 'NotoSansSC.ttf')
+          python -m venv (Join-Path $suite 'venv')
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv pip install --offline --no-index --find-links $wheelhouse --python $python 'qwenpaw[hub]==2.3.0.post1' -r skills/office/requirements-office-windows.lock.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python -I apps/zhizaoyunAIOS/document_tools/install.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python -I -c "from importlib.metadata import version; assert version('qwenpaw') == '2.3.0.post1'"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/prepare-office-samples.py --output $suite --font $font --wheels $wheelhouse
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "QA_SUITE=$suite","QA_PYTHON=$python","QA_FONT=$font","SOFFICE=$soffice" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Exercise real Chinese receipts, Office conversion, recalculation and Edge
+        run: |
+          $edge = @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA) |
+            Where-Object { $_ } |
+            ForEach-Object { Join-Path $_ 'Microsoft/Edge/Application/msedge.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+          if (!$edge) { throw 'Microsoft Edge is missing from this Windows source test host.' }
+          $env:HTTP_PROXY='http://127.0.0.1:9'
+          $env:HTTPS_PROXY=$env:HTTP_PROXY
+          $env:ALL_PROXY=$env:HTTP_PROXY
+          $env:NO_PROXY='127.0.0.1,localhost,::1'
+          $env:UV_OFFLINE='1'
+          $env:UV_PYTHON_DOWNLOADS='never'
+          $group = "AIOS source QA " + [guid]::NewGuid().ToString('N')
+          $remote = @('0.0.0.1-126.255.255.255','128.0.0.0-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
+          $conversion = Join-Path $env:QA_SUITE 'office-output'
+          $browserEvidence = Join-Path $env:QA_SUITE 'browser.json'
+          try {
+            $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
+            if (@($profiles | Where-Object { $_.Enabled -ne 'True' }).Count) {
+              Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
+              $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
+            }
+            if ($profiles.Count -eq 0 -or @($profiles | Where-Object { $_.Enabled -ne 'True' }).Count) { throw 'Windows Firewall profiles are not active.' }
+            $base = (& $env:QA_PYTHON -I -c "import sys;print(sys._base_executable)").Trim()
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $programs = @($edge, $env:QA_PYTHON, $base, $env:SOFFICE, (Join-Path (Split-Path $env:SOFFICE) 'soffice.bin'))
+            foreach ($program in ($programs | Sort-Object -Unique)) {
+              New-NetFirewallRule -DisplayName ($group + ' ' + [IO.Path]::GetFileName($program)) -Group $group -Direction Outbound -Program $program -Action Block -RemoteAddress $remote | Out-Null
+            }
+            & $env:QA_PYTHON -I scripts/test-offline-documents.py --installed --samples-root $env:QA_SUITE --cjk-font $env:QA_FONT
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            & $env:QA_PYTHON -I scripts/test-office-capabilities.py --output $conversion
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $report = Get-Content -LiteralPath (Join-Path $conversion 'results.json') -Raw | ConvertFrom-Json
+            if (@($report.results | Where-Object { $_.name -eq 'office-convert-recalculate' -and $_.status -eq 'pass' }).Count -ne 1) { throw 'Mandatory native Office export and recalculation did not pass.' }
+            $result = & $env:QA_PYTHON -I -m aios_office_browser --check --executable $edge
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $parsed = $result | ConvertFrom-Json
+            if ($parsed.local_page_verified -ne $true) { throw 'Browser did not click and read the loopback test page.' }
+            $result | Tee-Object -FilePath $browserEvidence
+          } finally {
+            Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-source-office-evidence
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/aios-doc-source/office-output/results.json
+            ${{ runner.temp }}/aios-doc-source/browser.json
+            ${{ runner.temp }}/aios-doc-source/skills/office/office-samples.json
