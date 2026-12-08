@@ -58,9 +58,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           uv pip install --offline --no-index --find-links $wheelhouse --python $python 'qwenpaw[hub]==2.3.0.post1' -r skills/office/requirements-office-windows.lock.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & $python -I apps/zhizaoyunAIOS/document_tools/install.py
+          & $python -I -X utf8 apps/zhizaoyunAIOS/document_tools/install.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & $python -I -c "from importlib.metadata import version; assert version('qwenpaw') == '2.3.0.post1'"
+          & $python -I -X utf8 -c "from importlib.metadata import version; assert version('qwenpaw') == '2.3.0.post1'"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/prepare-office-samples.py --output $suite --font $font --wheels $wheelhouse
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -90,19 +90,19 @@ jobs:
               $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
             }
             if ($profiles.Count -eq 0 -or @($profiles | Where-Object { $_.Enabled -ne 'True' }).Count) { throw 'Windows Firewall profiles are not active.' }
-            $base = (& $env:QA_PYTHON -I -c "import sys;print(sys._base_executable)").Trim()
+            $base = (& $env:QA_PYTHON -I -X utf8 -c "import sys;print(sys._base_executable)").Trim()
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $programs = @($edge, $env:QA_PYTHON, $base, $env:SOFFICE, (Join-Path (Split-Path $env:SOFFICE) 'soffice.bin'))
             foreach ($program in ($programs | Sort-Object -Unique)) {
               New-NetFirewallRule -DisplayName ($group + ' ' + [IO.Path]::GetFileName($program)) -Group $group -Direction Outbound -Program $program -Action Block -RemoteAddress $remote | Out-Null
             }
-            & $env:QA_PYTHON -I scripts/test-offline-documents.py --installed --samples-root $env:QA_SUITE --cjk-font $env:QA_FONT
+            & $env:QA_PYTHON -I -X utf8 scripts/test-offline-documents.py --installed --samples-root $env:QA_SUITE --cjk-font $env:QA_FONT
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            & $env:QA_PYTHON -I scripts/test-office-capabilities.py --output $conversion
+            & $env:QA_PYTHON -I -X utf8 scripts/test-office-capabilities.py --output $conversion
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $report = Get-Content -LiteralPath (Join-Path $conversion 'results.json') -Raw | ConvertFrom-Json
             if (@($report.results | Where-Object { $_.name -eq 'office-convert-recalculate' -and $_.status -eq 'pass' }).Count -ne 1) { throw 'Mandatory native Office export and recalculation did not pass.' }
-            $result = & $env:QA_PYTHON -I -m aios_office_browser --check --executable $edge
+            $result = & $env:QA_PYTHON -I -X utf8 -m aios_office_browser --check --executable $edge
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $parsed = $result | ConvertFrom-Json
             if ($parsed.local_page_verified -ne $true) { throw 'Browser did not click and read the loopback test page.' }
