@@ -32,6 +32,10 @@ jobs:
           $src = $src.Replace($old,'Console.Error.WriteLine(ex.ToString()); for(Exception e = ex; e != null; e = e.InnerException) Console.Error.WriteLine("HRESULT=0x{0:X8} {1}: {2}",e.HResult,e.GetType().FullName,e.Message);')
           $src = $src.Replace('object sc = shellType.InvokeMember("CreateShortcut",','Console.WriteLine("CreateShortcut in <{0}>, exists={1}",dir,Directory.Exists(dir)); object sc = shellType.InvokeMember("CreateShortcut",')
           $src = $src.Replace('shellType.InvokeMember("Save",','Console.WriteLine("Saving shortcut in <{0}>",dir); shellType.InvokeMember("Save",')
+          foreach ($property in 'TargetPath','WorkingDirectory','Description','IconLocation') {
+            $invoke = 'shellType.InvokeMember("' + $property + '",'
+            $src = $src.Replace($invoke, ('Console.WriteLine("Setting ' + $property + '"); ' + $invoke))
+          }
           [IO.File]::WriteAllText("$base\Legacy.cs",$src)
           $runner = @'
           using System; using System.IO;
@@ -50,6 +54,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'Compiler failed' }
           Copy-Item "$env:WINDIR\System32\notepad.exe" "$target\Uninstall.exe"
           Copy-Item "$env:WINDIR\System32\notepad.exe" (Join-Path $target $launcherName)
+          $destBrand = Join-Path $target 'branding'
+          $null = New-Item -ItemType Directory -Path $destBrand
+          Copy-Item 'branding\app.ico' $destBrand
           foreach ($kind in 'DesktopDirectory','ApplicationData','Programs') {
             $before = [Environment]::GetFolderPath($kind,'DoNotVerify')
             Write-Host ("{0}: resolved <{1}> exists={2}" -f $kind,$before,[IO.Directory]::Exists($before))
@@ -62,9 +69,10 @@ jobs:
             $shell = New-Object -ComObject WScript.Shell
             $tmpLnk = "$base\PowerShell diagnostic.lnk"
             $lnk = $shell.CreateShortcut($tmpLnk)
-            $lnk.TargetPath = "$target\Uninstall.exe"
+            $lnk.TargetPath = (Join-Path $target $launcherName)
             $lnk.WorkingDirectory = $target
-            $lnk.IconLocation = "$target\Uninstall.exe,0"
+            $lnk.Description = $brand
+            $lnk.IconLocation = (Join-Path $target 'branding\app.ico') + ',0'
             $lnk.Save()
             if (-not (Test-Path -LiteralPath $tmpLnk -PathType Leaf)) { throw 'PowerShell WSH probe did not save' }
             Write-Host 'PowerShell WSH shortcut save and read-back:' $shell.CreateShortcut($tmpLnk).TargetPath
