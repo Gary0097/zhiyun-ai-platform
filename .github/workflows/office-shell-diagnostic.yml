@@ -22,6 +22,9 @@ jobs:
           $null = New-Item -ItemType Directory -Path $base
           $target = Join-Path $base 'installed'
           $null = New-Item -ItemType Directory -Path $target
+          $brand = [string][char]0x667a + [char]0x9020 + [char]0x4e91
+          $launcherName = $brand + 'AI-OS.exe'
+          $shortcutName = $brand + ' AI-OS.lnk'
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           $src = [IO.File]::ReadAllText((Join-Path $pwd 'scripts\exe-installer\bootstrap.cs'))
           $old = 'System.Diagnostics.Debug.WriteLine("integration failed: " + ex.Message);'
@@ -43,10 +46,10 @@ jobs:
           '@
           [IO.File]::WriteAllText("$base\Probe.cs",$runner)
           $refs = '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll'
-          & $csc /nologo /target:exe /main:Check /utf8output "/out:$base\check.exe" @refs "$base\Legacy.cs" "$base\Probe.cs" 'scripts\exe-installer\wizard.cs' 'scripts\exe-installer\uninstaller.cs'
+          & $csc /nologo /target:exe /main:Check /codepage:65001 /utf8output "/out:$base\check.exe" @refs "$base\Legacy.cs" "$base\Probe.cs" 'scripts\exe-installer\wizard.cs' 'scripts\exe-installer\uninstaller.cs'
           if ($LASTEXITCODE) { throw 'Compiler failed' }
           Copy-Item "$env:WINDIR\System32\notepad.exe" "$target\Uninstall.exe"
-          Copy-Item "$env:WINDIR\System32\notepad.exe" "$target\智造云AI-OS.exe"
+          Copy-Item "$env:WINDIR\System32\notepad.exe" (Join-Path $target $launcherName)
           foreach ($kind in 'DesktopDirectory','ApplicationData','Programs') {
             $before = [Environment]::GetFolderPath($kind,'DoNotVerify')
             Write-Host ("{0}: resolved <{1}> exists={2}" -f $kind,$before,[IO.Directory]::Exists($before))
@@ -75,8 +78,8 @@ jobs:
             Write-Host "Released method after initializing: $($run.ExitCode)"
             if ($run.ExitCode) { throw 'Release integration failed; see original exception and HRESULT above' }
             foreach ($dir in ([Environment]::GetFolderPath('DesktopDirectory')),$legacyMenu) {
-              $path = Join-Path $dir '智造云 AI-OS.lnk'
-              if (-not [IO.File]::Exists($path) -or $shell.CreateShortcut($path).TargetPath -ne "$target\智造云AI-OS.exe") { throw "Wrong shell integration: $path" }
+              $path = Join-Path $dir $shortcutName
+              if (-not [IO.File]::Exists($path) -or $shell.CreateShortcut($path).TargetPath -ne (Join-Path $target $launcherName)) { throw "Wrong shell integration: $path" }
             }
             $registered = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZhizaoyunAIOS'
             if ($registered.InstallLocation -ne $target) { throw 'Missing real uninstall registration' }
