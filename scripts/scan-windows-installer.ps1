@@ -51,10 +51,14 @@ try {
         Start-Service -Name WinDefend
     }
     $status = Get-MpComputerStatus
+    $report['antivirusEnabled'] = $status.AntivirusEnabled
+    $report['realTimeProtectionEnabled'] = $status.RealTimeProtectionEnabled
+    $report['runningMode'] = $status.AMRunningMode
     if (-not $status.AntivirusEnabled -or -not $status.RealTimeProtectionEnabled) {
         throw 'An active Microsoft Defender Antivirus runner with real-time protection is required.'
     }
-    if ((Get-MpPreference).DisableArchiveScanning) { throw 'Archive scanning must be enabled.' }
+    $report['archiveScanningEnabled'] = -not (Get-MpPreference).DisableArchiveScanning
+    if (-not $report.archiveScanningEnabled) { throw 'Archive scanning must be enabled.' }
 
     try { Update-MpSignature -UpdateSource MMPC }
     catch {
@@ -83,7 +87,11 @@ try {
     $report['scanStartUtc'] = $scanStart.ToUniversalTime().ToString('o')
     & $scanner -Scan -ScanType 3 -File $exe.FullName
     $report.scanExitCode = $LASTEXITCODE
-
+    $after = Get-MpComputerStatus
+    $report['finalRealTimeProtectionEnabled'] = $after.RealTimeProtectionEnabled
+    if (-not $after.RealTimeProtectionEnabled -or -not $after.AntivirusEnabled) {
+        throw 'Microsoft Defender Antivirus protection changed during qualification.'
+    }
 } catch {
     $report.errors += $_.Exception.Message
 }

@@ -1,6 +1,5 @@
 // Publisher-side release metadata for a final Authenticode-signed offline office installer.
-import { createHash, sign } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { sign } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
@@ -25,13 +24,10 @@ try {
   const name = `zhiyun-ai-os-v${version}-setup.exe`, file = resolve(directory, name)
   const helper = join(root, 'scripts/updates/assert-office-publisher.ps1')
   const powershell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
-  const publisherCertSha256 = execFileSync(powershell, ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',helper,
-    '-Installer',file,'-PublisherCertSha256',expected], {encoding:'utf8', windowsHide:true}).trim()
-  const hash = createHash('sha256')
-  let size = 0
-  for await (const chunk of createReadStream(file)) { hash.update(chunk); size += chunk.length }
+  const receipt = JSON.parse(execFileSync(powershell, ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',helper,
+    '-Installer',file,'-PublisherCertSha256',expected,'-AssetReceipt'], {encoding:'utf8', windowsHide:true}))
   const manifest = validateOfficeManifest({schema:2, product:product.id, edition:product.edition, channel:'stable', version, commit,
-    assets:[{platform:'win32',arch:'x64',name,size,sha256:hash.digest('hex'),publisherCertSha256}]}, tag)
+    assets:[{platform:'win32',arch:'x64',name, size:receipt.size, sha256:receipt.sha256, publisherCertSha256:receipt.publisherCertSha256}]}, tag)
   const raw = Buffer.from(JSON.stringify(manifest,null,2) + '\n')
   await writeFile(join(directory,'aios-office-update.json'),raw)
   await writeFile(join(directory,'aios-office-update.sig'),sign(null,raw,privateKey))

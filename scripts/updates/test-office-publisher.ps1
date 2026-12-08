@@ -26,6 +26,9 @@ finally { $hash.Dispose() }
 $handle = [IO.File]::Open($signedFile,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
 try {
     if ((& $helper -Installer $signedFile -PublisherCertSha256 $pin) -cne $pin) { throw 'Trusted publisher did not match.' }
+    $receipt = (& $helper -Installer $signedFile -PublisherCertSha256 $pin -AssetReceipt) | ConvertFrom-Json
+    $expected = (Get-FileHash -LiteralPath $signedFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($receipt.sha256 -cne $expected -or $receipt.size -ne $handle.Length -or $receipt.publisherCertSha256 -cne $pin) { throw 'Release asset receipt mismatch.' }
     $other = '0' * 64
     if ($pin -ceq $other) { $other = '1' * 64 }
     Assert-Rejected $signedFile $other
