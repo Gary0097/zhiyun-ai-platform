@@ -1,0 +1,221 @@
+name: Validate original Office 1.8 Windows installer
+on:
+  push:
+    branches: [codex/aios-office-18-validation]
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONUTF8: '1'
+  QWENPAW_TELEMETRY_DISABLED: '1'
+  EXPECTED_EXE: zhiyun-ai-os-v1.8.0-setup.exe
+  EXPECTED_SHA: cd5a69e5d97b997a236fd708e60574bcc56a47a0273dcd29de93e6837ee7eae7
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    outputs:
+      qa: ${{ steps.pin.outputs.sha }}
+    steps:
+      - name: Verify original artifact identity and select a single QA revision
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -eu -o pipefail
+          artifact=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/16179887871")
+          jq -e '.id == 16179887871 and .name == "office-windows-internal-candidate" and .workflow_run.id == 48087826396 and .workflow_run.head_sha == "49df6947e374a796b4d17bc0e2dbbadf1ac49e42" and .digest == "sha256:3fa25d391c48b6d910300966730e91c19f1ea6ad16de319184a28b184d8ecae3" and (.expired == false)' <<<"$artifact"
+          sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/codex/aios-office-18-runtime" --jq .object.sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Using original artifact 16179887871, candidate 49df6947, QA scripts $sha."
+  scan:
+    needs: source
+    runs-on: windows-11-arm
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.qa }}
+          persist-credentials: false
+      - name: Qualify protected scan directory before download
+        id: protected
+        shell: powershell
+        run: |
+          .\scripts\test-defender-scan.ps1
+          .\scripts\scan-windows-installer.ps1 -Artifacts C:/AIOS-Defender-Input -DisposableHostedRunner -Probe
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48087826396'
+          artifact-ids: '16179887871'
+          merge-multiple: true
+          path: ${{ steps.protected.outputs.directory }}
+      - name: Verify original installer bytes and its sidecar
+        shell: pwsh
+        env:
+          CANDIDATE_DIR: ${{ steps.protected.outputs.directory }}
+        run: |
+          $exe = Join-Path $env:CANDIDATE_DIR $env:EXPECTED_EXE
+          $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $record = (Get-Content -LiteralPath ($exe + '.sha256') -Raw).Trim()
+          if ($digest -cne $env:EXPECTED_SHA -or $record -cne "$digest  $env:EXPECTED_EXE") { throw 'Candidate SHA-256 mismatch.' }
+          Write-Output "Verified original installer $digest"
+      - name: Require clean defended bytes after scan
+        shell: powershell
+        env:
+          CANDIDATE_DIR: ${{ steps.protected.outputs.directory }}
+        run: |
+          .\scripts\scan-windows-installer.ps1 -Artifacts $env:CANDIDATE_DIR -DisposableHostedRunner
+          $r=Get-Content -Raw -LiteralPath (Join-Path $env:CANDIDATE_DIR 'scan.json') | ConvertFrom-Json
+          if ($r.result -cne 'clean' -or $r.sha256 -cne $env:EXPECTED_SHA -or $r.postScanSha256 -cne $env:EXPECTED_SHA) { throw 'Incomplete protected scan.' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: immutable-defender-scan
+          path: |
+            ${{ steps.protected.outputs.directory || runner.temp }}/scan.json
+            ${{ runner.temp }}/defender-runner-probe.json
+          if-no-files-found: warn
+          retention-days: 14
+  acceptance:
+    needs: [source, scan]
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.qa }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48087826396'
+          artifact-ids: '16179887871'
+          merge-multiple: true
+          path: candidate
+      - name: Verify original installer bytes and its sidecar
+        shell: pwsh
+        env:
+          CANDIDATE_DIR: candidate
+        run: |
+          $exe = Join-Path $env:CANDIDATE_DIR $env:EXPECTED_EXE
+          $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $record = (Get-Content -LiteralPath ($exe + '.sha256') -Raw).Trim()
+          if ($digest -cne $env:EXPECTED_SHA -or $record -cne "$digest  $env:EXPECTED_EXE") { throw 'Candidate SHA-256 mismatch.' }
+          Write-Output "Verified original installer $digest"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install verified bytes and exercise offline features
+        shell: powershell
+        run: |
+          .\scripts\updates\test-office-publisher.ps1
+          .\scripts\test-windows-bundle.ps1 -Artifacts candidate -InstallRoot (Join-Path $env:RUNNER_TEMP 'AIOS offline 体验')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: immutable-install-acceptance
+          path: candidate/acceptance.txt
+          if-no-files-found: warn
+          retention-days: 14
+  migration:
+    needs: [source, scan]
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.qa }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48087826396'
+          artifact-ids: '16179887871'
+          merge-multiple: true
+          path: candidate
+      - name: Verify original installer bytes and its sidecar
+        shell: pwsh
+        env:
+          CANDIDATE_DIR: candidate
+        run: |
+          $exe = Join-Path $env:CANDIDATE_DIR $env:EXPECTED_EXE
+          $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $record = (Get-Content -LiteralPath ($exe + '.sha256') -Raw).Trim()
+          if ($digest -cne $env:EXPECTED_SHA -or $record -cne "$digest  $env:EXPECTED_EXE") { throw 'Candidate SHA-256 mismatch.' }
+          Write-Output "Verified original installer $digest"
+      - name: Upgrade published 1.6.1 in place
+        shell: powershell
+        run: |
+          Start-Transcript -LiteralPath candidate/migration.txt
+          try { .\scripts\test-office-bootstrap-migration.ps1 -Artifacts candidate }
+          finally { Stop-Transcript }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: immutable-migration-acceptance
+          path: candidate/migration.txt
+          if-no-files-found: warn
+          retention-days: 14
+  deliver:
+    needs: [source, scan, acceptance, migration]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48087826396'
+          artifact-ids: '16179887871'
+          merge-multiple: true
+          path: candidate
+      - name: Verify original installer bytes and its sidecar
+        shell: pwsh
+        env:
+          CANDIDATE_DIR: candidate
+        run: |
+          $exe = Join-Path $env:CANDIDATE_DIR $env:EXPECTED_EXE
+          $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $record = (Get-Content -LiteralPath ($exe + '.sha256') -Raw).Trim()
+          if ($digest -cne $env:EXPECTED_SHA -or $record -cne "$digest  $env:EXPECTED_EXE") { throw 'Candidate SHA-256 mismatch.' }
+          Write-Output "Verified original installer $digest"
+      - name: Fetch the independent acceptance records
+        uses: actions/download-artifact@v4
+        with:
+          pattern: immutable-*
+          path: reports
+      - name: Check linked records
+        env:
+          QA_REVISION: ${{ needs.source.outputs.qa }}
+        run: |
+          set -eu -o pipefail
+          python - <<'PYCODE'
+          from pathlib import Path
+          import hashlib,json,os
+          root=Path('reports')
+          records={}
+          for name in ('scan.json','acceptance.txt','migration.txt'):
+              items=list(root.rglob(name))
+              if len(items)!=1 or not items[0].stat().st_size: raise SystemExit(f"Missing unique {name}")
+              records[name]=hashlib.sha256(items[0].read_bytes()).hexdigest()
+              if name=='scan.json':
+                  report=json.loads(items[0].read_text(encoding='utf-8-sig'))
+                  if report['result']!='clean' or report['sha256']!=os.environ['EXPECTED_SHA'] or report['postScanSha256']!=os.environ['EXPECTED_SHA']: raise SystemExit('Scan result mismatch')
+          (root/'validation.json').write_text(json.dumps({'sourceRun':48087826396,'sourceArtifact':16179887871,'sourceCommit':'49df6947e374a796b4d17bc0e2dbbadf1ac49e42','validationRun':os.environ['GITHUB_RUN_ID'],'qaCommit':os.environ['QA_REVISION'],'file':os.environ['EXPECTED_EXE'],'sha256':os.environ['EXPECTED_SHA'],'reports':records},indent=2)+'\n')
+          PYCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: office-windows-verified
+          path: |
+            candidate/zhiyun-ai-os-v1.8.0-setup.exe
+            candidate/zhiyun-ai-os-v1.8.0-setup.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: office-windows-validation-report
+          path: reports
+          if-no-files-found: error
+          retention-days: 14
