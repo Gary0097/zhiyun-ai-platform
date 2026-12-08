@@ -2,7 +2,7 @@
 name: office-word
 description: "Word/.docx 生成与编辑：公文、报告、方案、合同、纪要；样式、目录、导出 PDF。触发：Word、文档、写报告。"
 metadata:
-  version: "1.0.0"
+  version: "1.8.0"
   qwenpaw:
     emoji: "📄"
 ---
@@ -11,10 +11,10 @@ metadata:
 
 ## 1. 环境自检（办公版已预装，直接用）
 
-python-docx 已由启动器预装，不要在对话中重复安装；仅 import 报缺失时才补装：
+python-docx 已由启动器预装，不要在对话中重复安装；出现模块缺失时请用原离线介质修复：
 
 ```bash
-python -c "import docx; print(docx.__version__)"    # 缺失时: pip install python-docx
+python -c "import docx; print(docx.__version__)"
 soffice --version   # 可选：.doc 转换 / 导出 PDF
 ```
 

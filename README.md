@@ -1,6 +1,6 @@
 # 智造云 AIOS
 
-基于 **原版 QwenPaw 2.2.2 + QwenPaw Hub** 的智造云品牌发行版：开箱即用的企业智能体操作系统。
+基于 **QwenPaw 2.3.0.post1 + QwenPaw Hub 首包基线** 的智造云品牌发行版：开箱即用的企业智能体操作系统。
 
 > 产品定义：[`docs/product/PRD-V7.0-AIOS-2.2.0.md`](docs/product/PRD-V7.0-AIOS-2.2.0.md)
 
@@ -16,7 +16,7 @@ OCR（office-ocr）、文件读取（office-file-reader）、电脑操作（offi
 
 一键完整下载使用（详见 [`docs/product/office-skill-pack.md`](docs/product/office-skill-pack.md)）：
 
-- **已发布 Windows 离线包**：[Release `aios-office-v1.6.0`](https://github.com/Gary0097/zhiyun-ai-platform/releases/tag/aios-office-v1.6.0)——包含 LibreOffice、Node、Python 和办公依赖，双击 EXE 安装。该已发布安装包基于 2.2.1；本分支源码锁已更新到 2.2.2，需重新构建和验收后才能发布新版安装包。
+- **已发布 Windows 离线包**：[Release `aios-office-v1.6.1`](https://github.com/Gary0097/zhiyun-ai-platform/releases/tag/aios-office-v1.6.1)——包含 LibreOffice、Node、Python 和办公依赖，双击 EXE 安装。该已发布安装包基于 2.2.2。本分支开发 1.8.0；正式安装包以对应构建和实机验收为准。
 
 ```cmd
 git clone -b aios-office https://github.com/Gary0097/zhiyun-ai-platform.git
@@ -26,6 +26,8 @@ install-oneclick.cmd
 
 免 Git 用户也可下载 `https://github.com/Gary0097/zhiyun-ai-platform/archive/refs/heads/aios-office.zip`，
 解压后运行 `install-oneclick.cmd`（Linux 为 `install-oneclick.sh`）。
+
+如果原来有智能体使用 Codex 或 Qoder 后端，QwenPaw 2.3 将它们移到了独立插件。管理员可在原工作区设置 `QWENPAW_WORKING_DIR` 后，用新版本的 `qwenpaw plugin migrate-legacy-harnesses --plugin-dir <本地插件目录> --dry-run` 检查受影响的智能体。备齐报告列出的插件包和依赖后，将 `--dry-run` 改为 `--apply`，完成迁移后重启服务。
 
 ## 品牌层插件（#126）
 
@@ -47,9 +49,9 @@ install-oneclick.cmd
 
 ## 项目介绍
 
-智造云 AIOS 2.2.2 是一台"智造云牌"的 QwenPaw 智能体计算机：
+智造云 AIOS 办公版 1.8.0 是一台"智造云牌"的 QwenPaw 智能体计算机：
 
-- **原版内核**：QwenPaw 2.2.2（智能体运行时 + 控制台 + Agent 容器），不改内核行为，随锁文件整体升级
+- **原版内核**：QwenPaw 2.3.0.post1 首包基线（智能体运行时 + 控制台 + Agent 容器），后续使用独立签名组件通道升级
 - **原生登录**：单机用 QwenPaw 原生认证（首个用户控制台注册）；多用户用 QwenPaw Hub 账号体系
 - **模型凭据保险库**：原生 Hub 按个人租户加密保存凭据，并注入该租户的运行环境。管理员录入的凭据不会自动共享给员工；PRD 中的管理员统一供给与员工零接触密钥流程尚未验收，见 #138。
 - **智造云品牌**：控制台与 Hub 界面全套"智造云 AIOS"标识与齿轮 Logo
@@ -73,7 +75,7 @@ start-ai-os.cmd
 ### Hub 多用户模式（端口 8000，推荐团队使用）
 
 ```cmd
-start-hub.cmd   :: 首次自动安装 Hub 环境（qwenpaw[hub]==2.2.2）
+start-hub.cmd   :: 首次自动安装 Hub 环境（QwenPaw Hub 与单机运行时使用相同版本）
 > Local 运行环境前置要求：Windows 需以管理员身份运行启动器（AppContainer 隔离）；Linux 需安装 Bubblewrap（`apt install bubblewrap`）。启动器会自动检测并提示。
 ```
 
@@ -85,8 +87,8 @@ start-hub.cmd   :: 首次自动安装 Hub 环境（qwenpaw[hub]==2.2.2）
 ## 架构
 
 ```
-智造云 AIOS 2.2.2
-├─ QwenPaw 2.2.2（原版内核；版本锁 apps/zhizaoyunAIOS/qwenpaw.lock.json）
+智造云 AIOS 办公版 1.8.0
+├─ QwenPaw 2.3.0.post1（工厂基线；快照 apps/zhizaoyunAIOS/qwenpaw.lock.json）
 │  ├─ 单机控制台  http://127.0.0.1:8088（原生登录 QWENPAW_AUTH_ENABLED）
 │  └─ QwenPaw Hub http://<host>:8000（多用户账号 + 凭据保险库集中管 Key）
 ├─ 品牌化 patch-console-ui.mjs（智造云 AIOS 文案 + branding/ 资产）
@@ -109,8 +111,9 @@ start-hub.cmd   :: 首次自动安装 Hub 环境（qwenpaw[hub]==2.2.2）
 
 ## 文档
 
-- 产品需求：[PRD V7.0（智造云 AIOS 2.2.2）](docs/product/PRD-V7.0-AIOS-2.2.0.md)
-- 使用说明：[docs/user-manual](docs/user-manual/README.md)（v1.x 手册，2.2.2 版重写中）
+- [办公 1.8 安装、内核更新与扫描件识别](docs/operations/OFFICE-18-RUNTIME.md)
+- 产品需求：[PRD V7.0（智造云 AIOS 办公版 1.8.0）](docs/product/PRD-V7.0-AIOS-2.2.0.md)
+- 使用说明：[docs/user-manual](docs/user-manual/README.md)（v1.x 手册，参见对应版本发布记录）
 - QwenPaw 官方文档：https://qwenpaw.agentscope.io/
 
 ## 国内镜像（Gitee）

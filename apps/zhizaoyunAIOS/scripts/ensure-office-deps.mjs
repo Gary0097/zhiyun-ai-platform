@@ -163,10 +163,14 @@ export function ensureOfficeDependencies ({ appRoot, packRoot, log = console.log
   const offlineMode = offline || existsSync(join(appRoot, 'runtime', 'cache', 'OFFLINE-PACKAGE'))
   log(`  [office-deps] 检测到缺失依赖 ${missing.length} 项，开始预装（一次性，约 1-3 分钟）…`)
   let install
+  const active = existsSync(join(appRoot, 'runtime', 'active-runtime.json'))
+  const wheels = active ? join(appRoot, 'runtime', 'runtime-wheels') : join(appRoot, 'runtime', 'cache', 'wheels')
+  if (active && !existsSync(wheels)) throw new Error('Installed runtime component wheelhouse is missing.')
   if (existsSync(cachedUv)) {
     const args = ['pip', 'install', '--python', python, '-r', reqPath]
     if (forceReinstall) args.push('--reinstall')
-    if (offlineMode) args.push('--offline')
+    if (offlineMode || active) args.push('--offline')
+    if (existsSync(wheels)) args.push('--no-index', '--find-links', wheels)
     install = spawnSync(cachedUv, args, {
       stdio: 'inherit', timeout: 10 * 60 * 1000,
       env: { ...process.env, UV_CACHE_DIR: join(appRoot, 'runtime', 'cache', 'uv'), ...(offlineMode ? { UV_OFFLINE: '1' } : {}) },
@@ -175,7 +179,7 @@ export function ensureOfficeDependencies ({ appRoot, packRoot, log = console.log
     // Honor offline packages even when the cached uv binary is absent.
     const args = ['-m', 'pip', 'install', '-r', reqPath]
     if (forceReinstall) args.push('--force-reinstall')
-    if (offlineMode) args.push('--no-index', '--find-links', join(appRoot, 'runtime', 'cache', 'wheels'))
+    if (offlineMode || existsSync(wheels)) args.push('--no-index', '--find-links', wheels)
     install = spawnSync(python, args, { stdio: 'inherit', timeout: 10 * 60 * 1000 })
   }
   if (install.status !== 0) {

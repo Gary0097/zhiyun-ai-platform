@@ -13,6 +13,7 @@ PYTHON="$VENV_ROOT/bin/python"
 CACHED_UV="$CACHE_DIR/bin/uv"
 OFFLINE=${AI_OS_OFFLINE:-0}
 if [ -x "$PYTHON" ] && "$PYTHON" --version >/dev/null 2>&1 && [ -x "$QWENPAW" ] && "$QWENPAW" --version 2>&1 | grep -E "version[[:space:]]+$VERSION[[:space:]]*$" >/dev/null; then
+  "$PYTHON" -I "$EMBEDDED_ROOT/document_tools/install.py"
   printf 'QwenPaw %s 项目运行环境已就绪：%s\n' "$VERSION" "$RUNTIME_ROOT"; exit 0
 fi
 mkdir -p "$CACHE_DIR/bin" "$CACHE_DIR/uv" "$CACHE_DIR/python"
@@ -31,4 +32,5 @@ if [ "$OFFLINE" = "1" ]; then export UV_OFFLINE=1; fi
 if [ ! -x "$QWENPAW" ] || ! "$QWENPAW" --version 2>&1 | grep -E "version[[:space:]]+$VERSION[[:space:]]*$" >/dev/null; then
   printf '项目运行环境安装后版本校验失败。\n' >&2; exit 1
 fi
+"$PYTHON" -I "$EMBEDDED_ROOT/document_tools/install.py"
 printf 'QwenPaw %s 项目运行环境安装完成：%s\n' "$VERSION" "$RUNTIME_ROOT"

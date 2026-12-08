@@ -2,6 +2,14 @@
 
 本功能随独立 PR 交付。发布经过验收的签名资产之前，不能声称已启用在线升级。当前候选版本锁为 2.2.1。
 
+## 办公版 1.8 的两个入口
+
+办公整包更新从 `apps/zhizaoyunAIOS/product.json` 读取办公发行号，检索本仓库已发布的 `aios-office-vX.Y.Z` 正式标签。它只接受同一标签的 `aios-office-update.json` 和 `aios-office-update.sig`。清单须由受信 Ed25519 发布者签名，绑定 schema 2、产品 `zhiyun-ai-os`、版本、`office` 版、`stable` 渠道、源码提交及 Windows x64 安装包的名称、大小、SHA-256 和 Authenticode 签名证书的 DER SHA-256。执行安装器前，Windows 必须信任其嵌入签名，且签名证书摘要必须匹配清单。任一检查失败时，更新器在停止服务前提示原因。已发布但尚无办公整包签名的版本只作提示。标准版继续使用 v1 签名协议。
+
+发布办公整包时，先对最终 EXE 完成正式 Authenticode 签名和安装验收。在同一办公发行标签的 Windows 工作目录设置经发行方核准的公开证书摘要 `AIOS_OFFICE_PUBLISHER_CERT_SHA256` 和既有 Ed25519 发布密钥 `AIOS_UPDATE_PRIVATE_KEY`，执行 `node scripts/updates/sign-office-release.mjs <最终安装包目录>`。将目录内生成的 `aios-office-update.json` 和 `aios-office-update.sig` 与经过核验的同一 EXE 放入对应正式发行。离线验收候选可以直接测试，在线更新不会执行未签名的办公 EXE。
+
+QwenPaw 内核有自己的组件版本、签名和分发通道。安装办公整包后，更新器分别核对发行号、当前已验证的内核记录及单机和 Hub 环境中实际安装的 Python 包版本。
+
 ## 上游升级流程
 
 `upstream-watch.yml` 合并到 master 后每天约北京时间 09:17 检查 QwenPaw 最新正式 Release，也可以手动运行。GitHub 定时任务可能延迟。发现高于稳定锁的版本时创建升级评估 Issue，附精确提交；包括已关闭任务在内去重，不重复催办。已有带版本号的升级任务也会识别。

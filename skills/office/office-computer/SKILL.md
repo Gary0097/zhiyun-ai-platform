@@ -2,7 +2,7 @@
 name: office-computer
 description: "电脑操作：文件批量整理/重命名/格式转换、系统配置与排查。触发：整理文件、批量重命名、找文件、开机启动、磁盘清理。"
 metadata:
-  version: "1.0.0"
+  version: "1.8.0"
   qwenpaw:
     emoji: "🖥️"
 ---
@@ -66,7 +66,7 @@ Select-String -Path ".\*.log" -Pattern "ERROR" | Select-Object -First 20
 
 ### 格式转换
 
-- 图片批转：Python + Pillow（`pip install Pillow`）；
+- 图片批转：Python + Pillow（随包预装）；
 - 音视频：ffmpeg；文档：LibreOffice `--convert-to`。
 
 ## 4. Office 本地自动化

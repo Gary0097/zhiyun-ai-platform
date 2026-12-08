@@ -2,36 +2,22 @@
 name: office-pdf
 description: "PDF 读取识别（文本/表格提取）、合并拆分、加密水印、生成与转换。触发：PDF、提取表格、拆分合并、加水印、转Word。"
 metadata:
-  version: "1.0.0"
+  version: "1.8.0"
   qwenpaw:
     emoji: "📑"
 ---
 
 # 办公技能 · PDF 文件
 
-## 0. 环境说明（办公版已预装，直接用）
+## 1. 逐页读取
 
-办公技能包依赖已由启动器预装到项目运行环境（`pdfplumber` / `pypdf` / `fpdf2` /
-`Pillow` / `pandas`），**不要在对话中重复安装**。仅当 import 报缺失时才补装：
+用本地入口抽取原生文字，同时识别扫描页和混合页中的图片区域：
 
-```bash
-python -c "import pdfplumber, pypdf, fpdf; print('ok')"
+```sh
+python -I -m aios_documents "输入.pdf" "可追溯结果.json"
 ```
 
-## 1. 读取分流（先判断 PDF 类型，再选路线）
-
-| PDF 类型 | 判断方法 | 路线 |
-| --- | --- | --- |
-| 文本型（可复制文字） | `pdfplumber` 打开后首页 `extract_text()` 有内容 | 本技能直接提取 |
-| 扫描件/图片型 | 提取不到文字或乱码 | 转 `office-ocr` 技能 |
-| 加密 PDF | `pypdf` 抛 `PdfReadError: File has not been decrypted` | 先向用户要密码，`pypdf` 解密后再处理 |
-
-```python
-import pdfplumber
-with pdfplumber.open("文件.pdf") as pdf:
-    print("页数:", len(pdf.pages))
-    text = pdf.pages[0].extract_text() or ""   # 空 → 大概率是扫描件
-```
+可将新输出文件名设为 .md、.docx 或 .xlsx。核对结果的页码、坐标和置信度。文件已加密时，使用用户提供的密码在本地解密副本后再读取。若输出需要还原表格结构，按下一节逐页提取并复核。
 
 ## 2. 文本与表格提取
 
@@ -72,8 +58,7 @@ w3 = PdfWriter(); w3.append("a.pdf"); w3.encrypt("用户提供的密码"); w3.wr
 
 - PDF → Word：文本+表格提取（路线 §2）后由 `office-word` 重建 docx，
   **告知用户**复杂版式（多栏、脚注、精确分栏）只能近似还原；
-- PDF → Markdown：按"标题/段落/表格"结构化输出；配合 `office-ocr` 的
-  MinerU 路线可保留公式与复杂版面；
+- PDF → Markdown：按"标题/段落/表格"结构化输出；结合页码和原图逐项复核公式与复杂版面；
 - PDF → 图片：使用已预装的 `pypdfium2` 渲染整页；Pillow 本身不能解码 PDF，
   不要依赖机器偶然安装的 Ghostscript。逐页保存并关闭资源：
 

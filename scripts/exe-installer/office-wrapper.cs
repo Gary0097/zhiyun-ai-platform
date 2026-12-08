@@ -1,4 +1,4 @@
-// LibreOfficeKit runs inside the Hub member's existing AppContainer.
+﻿// LibreOfficeKit runs inside the Hub member's existing AppContainer.
 // Stable ABI: upstream include/LibreOfficeKit/LibreOfficeKit.h.
 using System;
 using System.Collections.Generic;

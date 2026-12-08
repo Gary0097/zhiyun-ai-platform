@@ -2,9 +2,11 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { readInstalledRuntime } from '../../../scripts/updates/runtime-client.mjs'
 
 const appRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const lockPath = join(appRoot, 'qwenpaw.lock.json')
+const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.post(0|[1-9]\d*))?$/
 
 export function listenPort(value = '8088') {
   if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 65535) throw new Error('AIOS_PORT 必须为 1–65535 的整数端口')
@@ -13,7 +15,7 @@ export function listenPort(value = '8088') {
 
 export function runtimeLock () {
   const lock = JSON.parse(readFileSync(lockPath, 'utf8'))
-  if (lock.schema_version !== 1 || lock.package !== 'qwenpaw' || !/^\d+\.\d+\.\d+(b\d+)?$/.test(lock.version)) {
+  if (lock.schema_version !== 1 || lock.package !== 'qwenpaw' || !stableVersion.test(lock.version) || lock.ref !== 'v' + lock.version) {
     throw new Error('qwenpaw.lock.json 缺少有效的 schema_version、package 或 version')
   }
   if (!/^[0-9a-f]{40}$/.test(lock.commit)) throw new Error('QwenPaw 必须锁定完整 Commit SHA')
@@ -47,9 +49,8 @@ function versionOf (command, cwd, env = process.env) {
 }
 
 export function matchesVersion (output, expected) {
-  const numericExpected = expected.replace(/b\d+$/, '')
-  const match = String(output).match(/(?:version\s+|v)(\d+\.\d+\.\d+)/i)
-  return match?.[1] === numericExpected
+  const match = String(output).match(/^QwenPaw, version ([^\s]+)\s*$/im)
+  return stableVersion.test(expected) && match?.[1] === expected
 }
 
 export function resolveRuntime ({
@@ -62,6 +63,12 @@ export function resolveRuntime ({
 } = {}) {
   const lock = runtimeLock()
   const root = rootOverride || projectRuntimeRoot(lock)
+  const stateDir = join(appRoot, 'runtime')
+  if (platform === 'win32' && existsSync(join(stateDir, 'runtime-update.pending.json'))) {
+    throw new Error('内核更新事务尚未结束，请等候更新完成，或运行 runtime-update.ps1 -Recover。')
+  }
+  const hasComponent = platform === 'win32' && existsSync(join(stateDir, 'active-runtime.json'))
+  const expectedVersion = hasComponent ? readInstalledRuntime(resolve(appRoot, '../..')).version : lock.version
   for (const candidate of runtimeCandidates(root, platform)) {
     if (!exists(candidate.command) || !exists(candidate.python)) continue
     const result = probe(candidate.command, appRoot, {
@@ -69,20 +76,20 @@ export function resolveRuntime ({
       QWENPAW_HOME: join(appRoot, 'workspace'),
       QWENPAW_WORKING_DIR: join(appRoot, 'workspace'),
     })
-    if (result.ok && matchesVersion(result.output, lock.version)) {
-      return { ...candidate, root, source: 'project', version: lock.version, output: result.output, lock }
+    if (result.ok && matchesVersion(result.output, expectedVersion)) {
+      return { ...candidate, root, source: 'project', version: expectedVersion, output: result.output, lock }
     }
   }
 
-  if (allowGlobal) {
+  if (allowGlobal && !hasComponent) {
     const result = probe('qwenpaw', appRoot, env)
-    if (result.ok && matchesVersion(result.output, lock.version)) {
+    if (result.ok && matchesVersion(result.output, expectedVersion)) {
       return {
         command: 'qwenpaw',
         python: env.PYTHON || (platform === 'win32' ? 'python' : 'python3'),
         root: null,
         source: 'global',
-        version: lock.version,
+        version: expectedVersion,
         output: result.output,
         lock,
       }
@@ -94,8 +101,8 @@ export function resolveRuntime ({
     python: null,
     root,
     source: 'missing',
-    version: lock.version,
-    output: `未找到 QwenPaw ${lock.version}`,
+    version: expectedVersion,
+    output: `未找到 QwenPaw ${expectedVersion}`,
     remedy: platform === 'win32' ? '.\\setup-ai-os.ps1' : './setup-ai-os.sh',
     lock,
   }
@@ -109,6 +116,7 @@ export function runtimeEnvironment (runtime, env = process.env) {
   const officeReady = process.platform === 'win32' && existsSync(soffice)
   return {
     ...env,
+    QWENPAW_TELEMETRY_DISABLED: '1',
     ...(runtime.python ? { PYTHON: runtime.python } : {}),
     ...(runtime.root ? {
       QWENPAW_PROJECT_RUNTIME: runtime.root,

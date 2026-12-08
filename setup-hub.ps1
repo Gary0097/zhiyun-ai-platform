@@ -11,6 +11,15 @@ $OutputEncoding = [Console]::OutputEncoding
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $EmbeddedRoot = Join-Path $ProjectRoot "apps\zhizaoyunAIOS"
 $Lock = Get-Content -LiteralPath (Join-Path $EmbeddedRoot "qwenpaw.lock.json") -Raw | ConvertFrom-Json
+$StateDir = Join-Path $EmbeddedRoot 'runtime'
+if (Test-Path -LiteralPath (Join-Path $StateDir 'runtime-update.pending.json')) { throw '内核更新事务尚未结束。请稍后重试，或运行 runtime-update.ps1 -Recover。' }
+if (Test-Path -LiteralPath (Join-Path $StateDir 'active-runtime.json')) {
+  $RuntimeNode = Join-Path $ProjectRoot 'extras\node\node.exe'
+  if (-not (Test-Path -LiteralPath $RuntimeNode)) { $RuntimeNode = (Get-Command node -ErrorAction Stop).Source }
+  $InstalledVersion = & $RuntimeNode (Join-Path $ProjectRoot 'scripts\updates\runtime-client.mjs') expected-version
+  if ($LASTEXITCODE -ne 0 -or $InstalledVersion -notmatch '^\d+\.\d+\.\d+(?:\.post\d+)?$') { throw '无法验证已安装内核的版本记录，已停止配置。' }
+  $Lock.version = [string]$InstalledVersion
+}
 $RuntimeCache = if ($CacheDir) { $CacheDir } else { Join-Path $EmbeddedRoot "runtime\cache" }
 if (Test-Path -LiteralPath (Join-Path $RuntimeCache 'OFFLINE-PACKAGE')) { $Offline = $true }
 $HubVenv = Join-Path $EmbeddedRoot "runtime\qwenpaw-hub\venv"
@@ -82,7 +91,15 @@ try {
   if ($Offline) { $env:UV_OFFLINE = "1" }
   & $UvCommand venv $HubVenv --python 3.12 --clear
   if ($LASTEXITCODE -ne 0) { throw "uv venv 退出码：$LASTEXITCODE" }
-  & $UvCommand pip install --python $HubPython "qwenpaw[hub]==$($Lock.version)"
+  $WheelArgs = @()
+  if (Test-Path -LiteralPath (Join-Path $EmbeddedRoot 'runtime\active-runtime.json')) {
+    $Wheels = Join-Path $EmbeddedRoot 'runtime\runtime-wheels'
+    if (-not (Test-Path -LiteralPath $Wheels -PathType Container)) { throw 'Installed runtime component wheelhouse is missing.' }
+    $WheelArgs = @('--offline', '--no-index', '--find-links', $Wheels)
+  } elseif (Test-Path -LiteralPath (Join-Path $RuntimeCache 'wheels') -PathType Container) {
+    $WheelArgs = @('--offline', '--no-index', '--find-links', (Join-Path $RuntimeCache 'wheels'))
+  }
+  & $UvCommand pip install @WheelArgs --python $HubPython "qwenpaw[hub]==$($Lock.version)"
   if ($LASTEXITCODE -ne 0) { throw "uv pip install qwenpaw[hub] 退出码：$LASTEXITCODE（离线包需先在联网环境预置 hub 依赖缓存）" }
 } finally {
   foreach ($name in $previous.Keys) { Set-Item -Path "env:$name" -Value $previous[$name] }

@@ -1,4 +1,4 @@
-// 智造云 AIOS 2.2.2 发布门禁（极简形态：无捆绑业务应用）
+// 智造云 AIOS 办公版发布门禁（极简形态：无捆绑业务应用）
 // 检查：跨平台入口完整性、版本锁一致性、脚本语法、控制台品牌化、
 // 打包/清理脚本自检。业务应用已剥离，其验收由各应用独立仓库自行承担。
 import assert from 'node:assert/strict'
@@ -11,13 +11,19 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const embedded = join(root, 'apps', 'zhizaoyunAIOS')
 const scripts = join(embedded, 'scripts')
 
-// 1) 版本锁一致性（唯一运行时 = QwenPaw 2.2.2）
+// 1) 版本锁及产品版本一致性
 const qwenpawLock = JSON.parse(readFileSync(join(embedded, 'qwenpaw.lock.json'), 'utf8'))
-assert.equal(qwenpawLock.version, '2.2.2')
-assert.equal(qwenpawLock.ref, 'v2.2.2')
+const product = JSON.parse(readFileSync(join(embedded, 'product.json'), 'utf8'))
+assert.equal(product.id, 'zhiyun-ai-os')
+assert.equal(product.edition, 'office')
+assert.match(product.version, /^\d+\.\d+\.\d+$/)
+assert.match(qwenpawLock.version, /^\d+\.\d+\.\d+(?:\.post\d+)?$/)
+assert.equal(qwenpawLock.ref, 'v' + qwenpawLock.version)
+assert.match(qwenpawLock.commit, /^[0-9a-f]{40}$/)
+assert.match(qwenpawLock.upstream_wheel_sha256, /^[0-9a-f]{64}$/)
 const installerManifest = readFileSync(join(root, 'scripts/exe-installer/installer.manifest'), 'utf8')
-assert.equal(installerManifest.match(/<assemblyIdentity\s+version="([^"]+)"/)?.[1], qwenpawLock.version + '.0', 'installer manifest must match runtime lock')
-assert.ok(!existsSync(join(embedded, 'pawapps.lock.json')), '2.2.2 极简形态不应存在 PawApp 锁')
+assert.equal(installerManifest.match(/<assemblyIdentity\s+version="([^"]+)"/)?.[1], product.version + '.0', 'installer manifest must match office product version')
+assert.ok(!existsSync(join(embedded, 'pawapps.lock.json')), '办公版不应存在 PawApp 锁')
 
 // 2) 跨平台入口完整性（单机 8088 + Hub 8000）
 for (const entry of [
@@ -69,8 +75,13 @@ if (runtimeExists) {
 }
 
 // 5) 脚本检查（语法 + 自检）
+const updatesDir = join(root, 'scripts', 'updates')
+const updateTests = readdirSync(updatesDir).filter(name => /^test-.*\.mjs$/.test(name)).sort()
+assert.ok(updateTests.includes('test-runtime-publish.mjs') && updateTests.includes('test-updates.mjs'))
 const commands = [
-  [process.execPath, ['--test', join(root, 'scripts', 'updates', 'test-updates.mjs')]],
+  [process.execPath, ['--test', ...updateTests.map(name => join(updatesDir, name))]],
+  [process.env.PYTHON || 'python', [join(root, 'scripts', 'updates', 'test-runtime-transaction.py')]],
+  [process.env.PYTHON || 'python', [join(root, 'scripts', 'test-office-distribution.py')]],
   [process.execPath, [join(root, 'scripts', 'test-workspace-paths.mjs')]],
   [process.execPath, [join(root, 'scripts', 'test-hub-config.mjs')]],
   [process.env.PYTHON || 'python', [join(root, 'scripts', 'test-hub-bootstrap.py')]],
@@ -166,4 +177,4 @@ for (const entry of ['check-ai-os.cmd', 'check-ai-os.sh']) {
   assert.ok(readFileSync(join(root, entry), 'utf8').includes('check-office-pack'), `${entry} must run the office pack health check`)
 }
 
-console.log('智造云 AIOS 2.2.2 发布门禁通过：QwenPaw 2.2.2 唯一运行时、原生登录、跨平台入口（单机 8088 + Hub 8000）、控制台品牌化、办公完全体（11 项默认启用 + 依赖预装 + ZCode 桥接 + token 预算 + 文件下载修复 + 启动提速）均正常。')
+console.log('智造云 AIOS 办公版发布门禁通过：QwenPaw 启动基线、原生登录、跨平台入口（单机 8088 + Hub 8000）、控制台品牌化、办公完全体（11 项默认启用 + 依赖预装 + ZCode 桥接 + token 预算 + 文件下载修复 + 启动提速）均正常。')

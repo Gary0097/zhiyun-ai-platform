@@ -11,6 +11,7 @@ $mutex = New-Object Threading.Mutex($false, 'Local\ZhizaoyunAIOS.Update')
 $locked = $false
 $transaction = $null
 $progressForm = $null
+$officeInstaller = $null
 function Show-UpdateStatus([string]$Text) {
     if ($CheckOnly) { return }
     if (-not $script:progressForm) {
@@ -75,7 +76,13 @@ try {
     if ($answer -ne 'Yes') { exit 0 }
     Show-UpdateStatus '正在下载并校验更新包，请稍候…'
     $package = Invoke-UpdateClient 'download'
-    if (-not $package.available -or $package.version -ne $info.version) { throw '更新版本已变化，请重新检查。' }
+    if (-not $package.available -or $package.version -ne $info.version -or $package.edition -ne $info.edition -or $package.sha256 -ne $info.sha256) { throw '更新版本已变化，请重新检查。' }
+    if ($info.edition -eq 'office') {
+        if ($package.publisherCertSha256 -cne $info.publisherCertSha256) { throw '授权发布者证书已变化，请重新检查更新。' }
+        # Hold the actual downloaded EXE against replacement or modification through CreateProcess.
+        $officeInstaller = [IO.File]::Open($package.path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        & (Join-Path $Root 'scripts/updates/assert-office-publisher.ps1') -Installer $package.path -PublisherCertSha256 $info.publisherCertSha256 | Out-Null
+    }
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $package.path).Hash.ToLowerInvariant() -ne $package.sha256) { throw '安装前校验失败。' }
     Show-UpdateStatus '正在停止本安装服务，准备完整备份…'
     Stop-UpdateServices $Root
@@ -91,13 +98,30 @@ try {
     $installInfo.UseShellExecute = $false; $installInfo.CreateNoWindow = $true
     $installInfo.EnvironmentVariables['AIOS_UPDATE_TRANSACTION'] = $transaction
     $installer = [Diagnostics.Process]::Start($installInfo)
+    if ($officeInstaller) { $officeInstaller.Dispose(); $officeInstaller = $null }
     while (-not $installer.WaitForExit(100)) { [Windows.Forms.Application]::DoEvents() }
     if ($installer.ExitCode -ne 0) { throw "安装器失败（$($installer.ExitCode)），请使用保留的备份恢复。" }
-    $actual = (Get-Content -Raw (Join-Path $Root 'apps/zhizaoyunAIOS/qwenpaw.lock.json') | ConvertFrom-Json).version
-    if ($actual -ne $package.version) { throw '安装后版本锁不一致。' }
-    $runtime = Join-Path $Root 'apps/zhizaoyunAIOS/runtime/zhizaoyunAIOS/venv/Scripts/qwenpaw.exe'
-    $runtimeVersion = & $runtime --version 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0 -or $runtimeVersion -notmatch ('version\s+' + [regex]::Escape($package.version) + '\s*$')) { throw '安装后实际运行时版本校验失败。' }
+    $appRoot = Join-Path $Root 'apps/zhizaoyunAIOS'
+    $bootstrapVersion = (Get-Content -Raw (Join-Path $appRoot 'qwenpaw.lock.json') | ConvertFrom-Json).version
+    if ($package.edition -eq 'office') {
+        $product = Get-Content -Raw (Join-Path $appRoot 'product.json') | ConvertFrom-Json
+        if ($product.id -ne 'zhiyun-ai-os' -or $product.edition -ne 'office' -or $product.version -ne $package.version) { throw '安装后办公发行版本不一致。' }
+        $actual = $product.version
+        $node = Join-Path $Root 'extras/node/node.exe'
+        $expectedRuntime = & $node (Join-Path $Root 'scripts/updates/runtime-client.mjs') expected-version
+        if ($LASTEXITCODE -ne 0 -or -not $expectedRuntime) { throw '无法核验安装后的内核版本记录。' }
+    } else {
+        $actual = $bootstrapVersion
+        if ($actual -ne $package.version) { throw '安装后标准版版本不一致。' }
+        $expectedRuntime = $bootstrapVersion
+    }
+    $envs = @('zhizaoyunAIOS')
+    if ($package.edition -eq 'office') { $envs += 'qwenpaw-hub' }
+    foreach ($name in $envs) {
+        $python = Join-Path $appRoot "runtime/$name/venv/Scripts/python.exe"
+        $observed = & $python -I -c "from importlib.metadata import version; print(version('qwenpaw'))"
+        if ($LASTEXITCODE -ne 0 -or $observed -ne $expectedRuntime) { throw "安装后 $name 的实际内核版本核验失败。" }
+    }
     [Windows.Forms.MessageBox]::Show("更新到 $actual 完成。`n备份保留于 $transaction。`nHub 请按原入口重新启动。", '智造云 AIOS') | Out-Null
 } catch {
     $message = $_.Exception.Message
@@ -108,6 +132,7 @@ try {
     if ($CheckOnly) { Write-Error $message } else { [Windows.Forms.MessageBox]::Show($message, '更新未完成', 'OK', 'Error') | Out-Null }
     exit 1
 } finally {
+    if ($officeInstaller) { $officeInstaller.Dispose() }
     if ($progressForm) { $progressForm.Dispose() }
     if ($locked) { $mutex.ReleaseMutex() }
     $mutex.Dispose()

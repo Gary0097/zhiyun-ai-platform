@@ -1,0 +1,152 @@
+name: Runtime component qualification
+on:
+  schedule:
+    - cron: '19 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [codex/aios-office-18-runtime]
+permissions:
+  contents: read
+concurrency:
+  group: runtime-candidates-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  protocol:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/updates/test-updates.mjs scripts/updates/test-runtime-protocol.mjs scripts/updates/test-runtime-rollout.mjs scripts/updates/test-runtime-publish.mjs scripts/updates/test-runtime-export.mjs
+
+  plan:
+    needs: protocol
+    if: github.repository == 'Gary0097/zhiyun-ai-platform' && github.ref == 'refs/heads/master' && github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.discover.outputs.version }}
+      commit: ${{ steps.discover.outputs.commit }}
+      action: ${{ steps.plan.outputs.action }}
+      digest: ${{ steps.plan.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: discover
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/updates/discover-runtime.mjs
+      - id: plan
+        if: steps.discover.outputs.version != ''
+        env:
+          VERSION: ${{ steps.discover.outputs.version }}
+          COMMIT: ${{ steps.discover.outputs.commit }}
+        run: node scripts/updates/rollout-runtime.mjs plan "$VERSION" "$COMMIT"
+
+  qualify:
+    needs: plan
+    if: needs.plan.outputs.action == 'qualify'
+    uses: ./.github/workflows/office-windows.yml
+    with:
+      runtime_version: ${{ needs.plan.outputs.version }}
+      runtime_commit: ${{ needs.plan.outputs.commit }}
+
+  revalidate:
+    needs: plan
+    if: needs.plan.outputs.action == 'promote' || needs.plan.outputs.action == 'renew'
+    runs-on: windows-2022
+    timeout-minutes: 100
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      COMMIT: ${{ needs.plan.outputs.commit }}
+      DIGEST: ${{ needs.plan.outputs.digest }}
+      ACTION: ${{ needs.plan.outputs.action }}
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch previously qualified bytes from their signed channel
+        shell: pwsh
+        run: |
+          $channel = if ($env:ACTION -eq 'promote') { 'pilot' } else { 'stable' }
+          node scripts/updates/rollout-runtime.mjs fetch-verified $env:VERSION $env:COMMIT $channel verified $env:DIGEST
+      - name: Prepare checked converter and run business paths from the signed wheelhouse
+        shell: pwsh
+        run: |
+          python scripts/prepare-office-assets.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $lo = (Get-Content apps/zhizaoyunAIOS/office-windows.lock.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force extras | Out-Null
+          Move-Item "apps/zhizaoyunAIOS/runtime/office-build/libreoffice-$lo" extras/libreoffice
+          python scripts/updates/smoke-runtime.py verified
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-windows-revalidated
+          path: verified/
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+
+  publish:
+    needs: [plan, qualify, revalidate]
+    if: >-
+      always() && !cancelled() && github.repository == 'Gary0097/zhiyun-ai-platform' &&
+      github.ref == 'refs/heads/master' && github.event_name != 'push' && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.action == 'qualify' && needs.qualify.result == 'success') ||
+      ((needs.plan.outputs.action == 'promote' || needs.plan.outputs.action == 'renew') && needs.revalidate.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: update-release
+    permissions:
+      contents: write
+      actions: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      COMMIT: ${{ needs.plan.outputs.commit }}
+      ACTION: ${{ needs.plan.outputs.action }}
+      DIGEST: ${{ needs.plan.outputs.digest }}
+      CHANNEL: ${{ needs.plan.outputs.action == 'qualify' && 'pilot' || 'stable' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.plan.outputs.action == 'qualify' && 'runtime-windows-verified' || 'runtime-windows-revalidated' }}
+          path: release-input/
+      - name: Verify promotion is still eligible and binds the exact tested bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          snapshot=$(node scripts/updates/rollout-runtime.mjs plan "$VERSION" "$COMMIT")
+          jq -e --arg action "$ACTION" --arg digest "$DIGEST" '(.action==$action) and ((.digest // "")==$digest)' <<< "$snapshot"
+          digest="$DIGEST"
+          if [[ "$ACTION" == qualify ]]; then
+            digest=$(jq -er --arg v "$VERSION" --arg c "$COMMIT" 'select(.componentVersion==$v and .sourceCommit==$c) | .componentSHA256' release-input/runtime-build.json)
+          fi
+          node scripts/updates/rollout-runtime.mjs verify-bytes "$VERSION" "$COMMIT" "release-input/aios-runtime-$VERSION-win32-x64.zip" "$digest"
+      - name: Sign component only on the protected publisher
+        env:
+          AIOS_UPDATE_PRIVATE_KEY: ${{ secrets.AIOS_UPDATE_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/updates/sign-runtime.mjs release-input "$VERSION" "$COMMIT" "$(node -p 'Date.now()')" "$CHANNEL"
+      - name: Switch the channel to the completed immutable upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/updates/publish-runtime.mjs release-input "$CHANNEL"

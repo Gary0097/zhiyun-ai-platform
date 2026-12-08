@@ -1,4 +1,4 @@
-// 灵泽万川智造云 AI-OS — 桌面启动器（托盘常驻）
+﻿// 灵泽万川智造云 AI-OS — 桌面启动器（托盘常驻）
 // 双击体验：隐藏窗口拉起 8088 服务 → 探活就绪 → 用 Edge/Chrome 应用模式
 // （--app=，无地址栏的独立窗口）打开 QwenPaw Console。之后进程驻留系统
 // 托盘：图标实时反映服务状态（绿=运行中/橙=启动中/灰=已停止），右键菜单
@@ -243,6 +243,20 @@ class TrayContext : ApplicationContext
 
     public int ExitCode { get; private set; }
 
+    void OpenRuntimeUpdate(bool offline)
+    {
+        string dialog = Path.Combine(_here, "scripts", "updates", "runtime-dialog.ps1");
+        try {
+            var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            Process.Start(new ProcessStartInfo(shell,
+                "-NoProfile -STA -ExecutionPolicy RemoteSigned -File \"" + dialog + "\"" + (offline ? " -Offline" : "")) {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _here
+            });
+        } catch (Exception ex) {
+            MessageBox.Show(ex.Message, "内核更新", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
     public TrayContext(string here, string serviceEntry)
     {
         _here = here;
@@ -255,7 +269,11 @@ class TrayContext : ApplicationContext
         _stopItem = new MenuItem("停止后台服务", delegate { Stop(); });
         menu.MenuItems.Add(_startItem);
         menu.MenuItems.Add(_stopItem);
-        menu.MenuItems.Add("检查软件更新", delegate {
+        if (File.Exists(Path.Combine(_here, "runtime-update.ps1"))) {
+            menu.MenuItems.Add("检查内核更新", delegate { OpenRuntimeUpdate(false); });
+            menu.MenuItems.Add("导入离线内核更新", delegate { OpenRuntimeUpdate(true); });
+        }
+        menu.MenuItems.Add("检查整套软件更新", delegate {
             string updater = Path.Combine(_here, "update-ai-os.ps1");
             if (!File.Exists(updater)) {
                 MessageBox.Show("此安装缺少更新入口，请安装启用在线更新的新版安装包。", "智造云 AIOS");

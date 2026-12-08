@@ -2,7 +2,7 @@
 name: office-ppt
 description: "PPT/幻灯片/.pptx 制作、编辑、美化、导出与视觉校对。触发：PPT、演示文稿、汇报材料、路演、课件、slides。"
 metadata:
-  version: "1.0.0"
+  version: "1.8.0"
   qwenpaw:
     emoji: "📊"
 ---
@@ -28,12 +28,12 @@ metadata:
 ## 2. 环境自检（办公版已预装，直接用）
 
 办公技能包依赖（python-pptx 等）已由启动器预装到项目运行环境，**不要在对话中
-重复安装**；仅当 import 报缺失时才补装（只报告一次，不要反复重试）：
+重复安装**；模块缺失时用原离线介质修复：
 
 ```bash
-python -c "import pptx; print(pptx.__version__)"   # 预装缺失时: pip install python-pptx
+python -c "import pptx; print(pptx.__version__)"
 soffice --version        # 可选：导出 PDF 需要 LibreOffice
-python -m markitdown --help   # 可选：提取既有 PPT 文本
+python -I -m aios_documents --help  # 本地提取 PPTX 文字及表格
 ```
 
 - 首选 **python-pptx** 建稿/改稿（纯 Python，运行时最容易就位）。

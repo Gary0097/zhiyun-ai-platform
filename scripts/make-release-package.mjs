@@ -63,6 +63,29 @@ const pawappsLock = existsSync(pawappsLockPath)
 // 运行时版本以被打包 ref 的锁为准（--ref 重建旧版本时清单不得错报）
 const qwenpawLock = JSON.parse(readFileSync(join(workDir, 'apps', 'zhizaoyunAIOS', 'qwenpaw.lock.json'), 'utf8'))
 const officeLockPath = join(workDir, 'apps', 'zhizaoyunAIOS', 'office-windows.lock.json')
+const buildReceiptPath = join(distDir, 'runtime-build.json')
+const wheelBuild = offline && process.platform === 'win32' && existsSync(buildReceiptPath)
+if (offline && existsSync(join(workDir, 'apps/zhizaoyunAIOS/product.json')) && !wheelBuild) {
+  throw new Error('Run prepare-office-component.py before building the offline Windows edition')
+}
+if (wheelBuild) {
+  if (cacheArchive) throw new Error('A standalone wheels component requires a fresh matching wheelhouse')
+  const product = JSON.parse(readFileSync(join(workDir, 'apps/zhizaoyunAIOS/product.json')))
+  if (product.version !== version) throw new Error('Product version differs from requested installer version')
+  const receipt = JSON.parse(readFileSync(buildReceiptPath))
+  const wheels = join(root, 'apps/zhizaoyunAIOS/runtime/cache/wheels')
+  const names = readdirSync(wheels).filter(name => name.endsWith('.whl')).sort()
+  if (JSON.stringify(names) !== JSON.stringify(Object.keys(receipt.wheels).sort()) ||
+      !names.includes(`qwenpaw-${receipt.componentVersion}-py3-none-any.whl`)) throw new Error('Stale runtime build receipt')
+  for (const name of names) {
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(join(wheels, name))) hash.update(chunk)
+    if (hash.digest('hex') !== receipt.wheels[name]) throw new Error('Changed runtime wheel: ' + name)
+  }
+  Object.assign(qwenpawLock, {version: receipt.componentVersion, ref: 'v' + receipt.componentVersion, commit: receipt.sourceCommit})
+  writeFileSync(join(workDir, 'apps/zhizaoyunAIOS/qwenpaw.lock.json'), JSON.stringify(qwenpawLock, null, 2) + '\n')
+  copyFileSync(buildReceiptPath, join(workDir, 'apps/zhizaoyunAIOS/runtime-build.json'))
+}
 let officeLock
 if (process.platform === 'win32' && existsSync(officeLockPath)) {
   officeLock = JSON.parse(readFileSync(officeLockPath, 'utf8'))
@@ -73,6 +96,13 @@ if (process.platform === 'win32' && existsSync(officeLockPath)) {
   if (bundle.version !== officeLock.version || bundle.msi_sha256 !== officeLock.sha256) throw new Error('Prepared LibreOffice does not match the packaged ref')
   await verifyOfficePayload(source, bundle)
   cpSync(source, join(workDir, 'extras', 'libreoffice'), { recursive: true, filter: path => !path.toLowerCase().endsWith('.msi') })
+  if (wheelBuild) {
+    execFileSync(process.env.AIOS_BUILD_PYTHON || 'python', [
+      join(workDir, 'scripts', 'prepare-office-samples.py'), '--output', workDir,
+      '--font', join(workDir, 'extras/libreoffice/share/fonts/truetype/NotoSansSC.ttf'),
+      '--wheels', join(root, 'apps/zhizaoyunAIOS/runtime/cache/wheels'),
+    ], { stdio: 'inherit' })
+  }
   const wrapperSource = join(workDir, 'scripts', 'exe-installer', 'office-wrapper.cs')
   if (existsSync(wrapperSource)) {
   const officeWrapper = join(workDir, 'extras', 'office', 'soffice.exe')
@@ -104,7 +134,7 @@ if (offline) {
   const hubProbe = existsSync(hubExe)
     ? spawnSync(hubExe, ['hub', '--help'], { stdio: 'ignore', timeout: 60000 })
     : { status: 1 }
-  if (hubProbe.status !== 0) {
+  if (!wheelBuild && hubProbe.status !== 0) {
     console.error('离线包要求本机 Hub 运行环境可执行 qwenpaw hub（依赖才会完整进入缓存）；请先成功启动一次 Hub 再打包。')
     process.exit(1)
   }
@@ -133,7 +163,16 @@ if (offline) {
       }
     }
     console.log(`内嵌 runtime/${part}（${dirSizeMb(src)} MB）...`)
-    if (!cacheArchive || part !== 'cache') cpSync(src, join(pkgRuntime, part), { recursive: true })
+    if (wheelBuild && part === 'cache') {
+      // Package only public redistributable inputs; local uv download caches may contain unsanitized upstream wheels.
+      for (const component of ['bin', 'wheels']) cpSync(join(src, component), join(pkgRuntime, part, component), { recursive: true })
+      const pythonTarget = join(pkgRuntime, part, 'python')
+      mkdirSync(pythonTarget, { recursive: true })
+      for (const entry of readdirSync(join(src, 'python'), { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.isSymbolicLink() || !existsSync(join(src, 'python', entry.name, 'python.exe'))) continue
+        cpSync(join(src, 'python', entry.name), join(pythonTarget, entry.name), { recursive: true, dereference: true })
+      }
+    } else if (!cacheArchive || part !== 'cache') cpSync(src, join(pkgRuntime, part), { recursive: true })
   }
   if (officeLock) {
     // ONNX/OpenCV require MSVCP, which python-build-standalone does not ship.
@@ -144,6 +183,7 @@ if (offline) {
     for (const home of readdirSync(pythonCache, { withFileTypes: true })) {
       // uv also exposes a junction named cpython-3.12; ZIP export expands it
       // into a separate home, so both names need the same app-local DLLs.
+      if (wheelBuild && !existsSync(join(pkgRuntime, 'cache', 'python', home.name, 'python.exe'))) continue
       if (!existsSync(join(pythonCache, home.name, 'python.exe'))) continue
       const target = join(pkgRuntime, 'cache', 'python', home.name)
       mkdirSync(target, { recursive: true })
@@ -255,7 +295,7 @@ if (offline) {
     '',
     '要求：Windows 10/11 x64。已内置 Python、Node、LibreOffice 与办公依赖，无需手工补装。',
     '办公依赖只在安装或主动修复时配置；日常启动不下载。停止服务后可运行 setup-ai-os.ps1 -RepairOffice 离线修复办公库。',
-    '本包不包含模型权重或 API 密钥；模型服务请按现有供应商配置。',
+    '中文 OCR 权重随办公包安装。AI 对话与成稿请连接现有模型服务，完全断网时使用厂内推理服务。',
     '',
   ].join('\r\n')
   writeFileSync(join(workDir, 'USB-INSTALL.md'), '\uFEFF' + guide, 'utf8')
@@ -263,7 +303,7 @@ if (offline) {
 
 // 先移除 worktree 的 .git 指针（文件或目录），避免压缩包泄漏本机绝对路径
 const gitEntry = join(workDir, '.git')
-if (existsSync(gitEntry)) {
+if (!wheelBuild && existsSync(gitEntry)) {
   const st = statSync(gitEntry)
   if (st.isDirectory()) rmSync(gitEntry, { recursive: true, force: true })
   else rmSync(gitEntry, { force: true })
@@ -272,7 +312,10 @@ if (existsSync(gitEntry)) {
 try {
   // 跨平台压缩：优先系统 bsdtar（Windows 10+ 自带，大目录远快于 Compress-Archive）
   const windowsTar = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
-  if (cacheArchive) {
+  if (wheelBuild) {
+    const python = process.env.AIOS_BUILD_PYTHON || 'python'
+    execFileSync(python, [join(root, 'scripts', 'package-office-tree.py'), workDir, zipPath], { stdio: 'inherit' })
+  } else if (cacheArchive) {
     const python = join(root, 'apps', 'zhizaoyunAIOS', 'runtime', 'qwenpaw-hub', 'venv', 'Scripts', 'python.exe')
     execFileSync(python, [join(root, 'scripts', 'package-offline-cache.py'), '--source', workDir, '--cache-archive', cacheArchive, '--output', zipPath], { stdio: 'inherit' })
   } else if (process.platform === 'win32' && existsSync(windowsTar)) {
@@ -283,7 +326,7 @@ try {
     run(`cd "${workDir}" && zip -r -q "${zipPath}" . -x '.git'`)
   }
   if (offline && officeLock) {
-    const python = join(root, 'apps', 'zhizaoyunAIOS', 'runtime', 'qwenpaw-hub', 'venv', 'Scripts', 'python.exe')
+    const python = wheelBuild ? (process.env.AIOS_BUILD_PYTHON || 'python') : join(root, 'apps', 'zhizaoyunAIOS', 'runtime', 'qwenpaw-hub', 'venv', 'Scripts', 'python.exe')
     try {
       execFileSync(python, [join(root, 'scripts', 'verify-office-offline-cache.py'), '--archive', zipPath, '--scratch', join(root, 'apps', 'zhizaoyunAIOS', 'runtime', 'office-build')], { stdio: 'inherit' })
     } catch (error) {

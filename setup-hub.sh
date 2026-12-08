@@ -29,6 +29,7 @@ canonicalize_hub_python() {
 }
 
 brand_hub_console() {
+  "$HUB_VENV/bin/python" -I "$EMBEDDED/document_tools/install.py"
   # Hub 控制台品牌化（智造云 AIOS 风格；失败不阻断，可重跑）——升级后
   # venv 已就绪的早退路径同样需要执行，否则重装/升级会回退为上游默认外观
   local console="$HUB_VENV/lib/python3.12/site-packages/qwenpaw/console"

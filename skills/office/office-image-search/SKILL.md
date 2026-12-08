@@ -2,12 +2,14 @@
 name: office-image-search
 description: "搜图配图：图源检索（Unsplash/Pexels/iconfont）、授权确认、下载校验、素材清单。触发：找图、配图、图片素材、图标、封面。"
 metadata:
-  version: "1.0.0"
+  version: "1.8.0"
   qwenpaw:
     emoji: "🖼️"
 ---
 
 # 办公技能 · 搜图
+
+断网时从工作区或用户指定的本地素材目录检索，输出文件名、预览尺寸和已有授权说明。素材不足时列出缺口。
 
 ## 1. 先问清三件事
 
@@ -36,8 +38,7 @@ metadata:
    每个需求给出 3–5 个候选缩略图链接让用户挑（不要只给一张就让用户接受）。
 2. **下载**：下载原图到工作区 `图片素材_<主题>/` 目录，命名
    `主题_序号_来源.png|jpg`；禁止把缩略图当原图用。
-3. **校验**（shell + Python/Pillow；Pillow 已随办公技能包预装，缺失才
-   `pip install Pillow`）：
+3. **校验**（shell + Python/Pillow；Pillow 随办公技能包预装）：
    ```bash
    python -c "from PIL import Image; im=Image.open('图.png'); print(im.size, im.mode)"
    ```
