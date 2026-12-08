@@ -1,0 +1,84 @@
+name: Windows account shell integration diagnostic
+on:
+  push:
+    branches: [codex/aios-office-18-hostcheck]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shell-folders:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: aios-office-v1.6.1
+          persist-credentials: false
+      - name: Compare release integration before and after creating Windows known folders
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = Join-Path $env:RUNNER_TEMP 'AIOS synthetic shell integration'
+          $null = New-Item -ItemType Directory -Path $base
+          $target = Join-Path $base 'installed'
+          $null = New-Item -ItemType Directory -Path $target
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          $src = [IO.File]::ReadAllText((Join-Path $pwd 'scripts\exe-installer\bootstrap.cs'))
+          $old = 'System.Diagnostics.Debug.WriteLine("integration failed: " + ex.Message);'
+          if (-not $src.Contains($old)) { throw 'Release method changed' }
+          $src = $src.Replace($old,'Console.Error.WriteLine(ex.ToString()); for(Exception e = ex; e != null; e = e.InnerException) Console.Error.WriteLine("HRESULT=0x{0:X8} {1}: {2}",e.HResult,e.GetType().FullName,e.Message);')
+          $src = $src.Replace('object sc = shellType.InvokeMember("CreateShortcut",','Console.WriteLine("CreateShortcut in <{0}>, exists={1}",dir,Directory.Exists(dir)); object sc = shellType.InvokeMember("CreateShortcut",')
+          $src = $src.Replace('shellType.InvokeMember("Save",','Console.WriteLine("Saving shortcut in <{0}>",dir); shellType.InvokeMember("Save",')
+          [IO.File]::WriteAllText("$base\Legacy.cs",$src)
+          $runner = @'
+          using System; using System.IO;
+          public class Check {
+            [STAThread] public static int Main(string[] args) {
+              Console.WriteLine("Desktop=<" + Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) + ">");
+              Console.WriteLine("Programs=<" + Environment.GetFolderPath(Environment.SpecialFolder.Programs) + ">");
+              return Installer.RegisterIntegration(args[0]) ? 0 : 2;
+            }
+          }
+          static class VersionInfo { public const string AppVersion = "1.6.1"; }
+          '@
+          [IO.File]::WriteAllText("$base\Probe.cs",$runner)
+          $refs = '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll'
+          & $csc /nologo /target:exe /main:Check /utf8output "/out:$base\check.exe" @refs "$base\Legacy.cs" "$base\Probe.cs" 'scripts\exe-installer\wizard.cs' 'scripts\exe-installer\uninstaller.cs'
+          if ($LASTEXITCODE) { throw 'Compiler failed' }
+          Copy-Item "$env:WINDIR\System32\notepad.exe" "$target\Uninstall.exe"
+          Copy-Item "$env:WINDIR\System32\notepad.exe" "$target\智造云AI-OS.exe"
+          foreach ($kind in 'DesktopDirectory','ApplicationData','Programs') {
+            $before = [Environment]::GetFolderPath($kind,'DoNotVerify')
+            Write-Host ("{0}: resolved <{1}> exists={2}" -f $kind,$before,[IO.Directory]::Exists($before))
+          }
+          Push-Location $base
+          try {
+            $run = Start-Process -FilePath "$base\check.exe" -ArgumentList ('"' + $target + '"') -Wait -PassThru -NoNewWindow
+            Write-Host "Released method before initializing: $($run.ExitCode)"
+            # Compare the original release reflection path with native WSH automation.
+            $shell = New-Object -ComObject WScript.Shell
+            $tmpLnk = "$base\PowerShell diagnostic.lnk"
+            $lnk = $shell.CreateShortcut($tmpLnk)
+            $lnk.TargetPath = "$target\Uninstall.exe"
+            $lnk.WorkingDirectory = $target
+            $lnk.IconLocation = "$target\Uninstall.exe,0"
+            $lnk.Save()
+            if (-not (Test-Path -LiteralPath $tmpLnk -PathType Leaf)) { throw 'PowerShell WSH probe did not save' }
+            Write-Host 'PowerShell WSH shortcut save and read-back:' $shell.CreateShortcut($tmpLnk).TargetPath
+            foreach ($kind in 'DesktopDirectory','ApplicationData','Programs') {
+              $folder = [Environment]::GetFolderPath($kind,'Create')
+              if ([string]::IsNullOrEmpty($folder) -or -not [IO.Directory]::Exists($folder)) { throw "Cannot initialize Windows known folder $kind" }
+            }
+            $legacyMenu = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Microsoft\Windows\Start Menu\Programs'
+            $null = [IO.Directory]::CreateDirectory($legacyMenu)
+            $run = Start-Process -FilePath "$base\check.exe" -ArgumentList ('"' + $target + '"') -Wait -PassThru -NoNewWindow
+            Write-Host "Released method after initializing: $($run.ExitCode)"
+            if ($run.ExitCode) { throw 'Release integration failed; see original exception and HRESULT above' }
+            foreach ($dir in ([Environment]::GetFolderPath('DesktopDirectory')),$legacyMenu) {
+              $path = Join-Path $dir '智造云 AI-OS.lnk'
+              if (-not [IO.File]::Exists($path) -or $shell.CreateShortcut($path).TargetPath -ne "$target\智造云AI-OS.exe") { throw "Wrong shell integration: $path" }
+            }
+            $registered = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZhizaoyunAIOS'
+            if ($registered.InstallLocation -ne $target) { throw 'Missing real uninstall registration' }
+            Write-Host 'PASS both real user shortcuts and uninstall registration'
+          } finally { Pop-Location }
