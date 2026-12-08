@@ -53,14 +53,18 @@ function Assert-AiosTestShellIntegration {
     $target = Join-Path $InstallRoot '智造云AI-OS.exe'
     $uninstall = Join-Path $InstallRoot 'Uninstall.exe'
     if (-not [IO.File]::Exists($target) -or -not [IO.File]::Exists($uninstall)) { throw 'Missing launcher or uninstaller.' }
-    $shell = New-Object -ComObject WScript.Shell
+    # Read through the Unicode Windows Shell API used by Explorer. Legacy WSH
+    # rejects Chinese target paths on some English-language installations.
+    $explorer = New-Object -ComObject Shell.Application
     foreach ($dir in $desktop,$programs) {
         if (-not [IO.Path]::IsPathRooted($dir)) { throw 'Installer did not initialize a user shell folder.' }
         $path = Join-Path $dir '智造云 AI-OS.lnk'
         if (-not [IO.File]::Exists($path)) { throw "Missing installed shortcut $path" }
-        $shortcut = $shell.CreateShortcut($path)
-        if ($shortcut.TargetPath -ne $target -or $shortcut.WorkingDirectory -ne $InstallRoot) {
-            throw "Incorrect shortcut at <$path> pointing to <$($shortcut.TargetPath)> in <$($shortcut.WorkingDirectory)>."
+        $item = $explorer.NameSpace($dir).ParseName([IO.Path]::GetFileName($path))
+        if (-not $item -or -not $item.IsLink) { throw "Windows Shell did not recognize the real shortcut at <$path>." }
+        $shortcut = $item.GetLink
+        if ($shortcut.Path -ne $target -or $shortcut.WorkingDirectory -ne $InstallRoot) {
+            throw "Incorrect shortcut at <$path> pointing to <$($shortcut.Path)> in <$($shortcut.WorkingDirectory)>."
         }
     }
     $key = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZhizaoyunAIOS' -ErrorAction Stop

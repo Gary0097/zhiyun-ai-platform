@@ -28,6 +28,18 @@ env:
   PYTHONUTF8: '1'
   QWENPAW_TELEMETRY_DISABLED: '1'
 jobs:
+  shell-integration:
+    if: ${{ !inputs.probe_only }}
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and exercise native Windows shortcuts and uninstall registration
+        shell: powershell
+        run: .\scripts\acceptance\test-installer-shell.ps1
+
   defender-ready:
     runs-on: windows-11-arm
     timeout-minutes: 20
@@ -112,7 +124,7 @@ jobs:
           retention-days: 2
 
   scan:
-    needs: [build, defender-ready]
+    needs: [build, defender-ready, shell-integration]
     # This Windows 11 image ships with active Defender and Tamper Protection.
     # Scan the exact x64 binary here; install and migration jobs run on x64.
     runs-on: windows-11-arm
@@ -143,6 +155,11 @@ jobs:
           retention-days: 14
 
   bootstrap-migration:
+    name: Upgrade released 1.6.1 (${{ matrix.media }})
+    strategy:
+      fail-fast: false
+      matrix:
+        media: [usb, exe]
     needs: scan
     runs-on: windows-2022
     timeout-minutes: 150
@@ -156,7 +173,7 @@ jobs:
           path: candidate
       - name: Upgrade the released 1.6.1 installation and log in using the original account
         shell: powershell
-        run: .\scripts\test-office-bootstrap-migration.ps1 -Artifacts candidate
+        run: .\scripts\test-office-bootstrap-migration.ps1 -Artifacts candidate -BaselineMedia ${{ matrix.media }}
 
   acceptance:
     needs: scan

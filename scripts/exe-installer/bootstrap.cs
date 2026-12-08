@@ -11,6 +11,9 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Net;
 using System.Threading;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
 using System.Windows.Forms;
 
 class Installer
@@ -110,25 +113,18 @@ class Installer
             if (!File.Exists(uninstaller)) throw new IOException("图形卸载程序缺失，请重新下载完整安装包。");
             RecordInstalledFiles(targetDir, new[] { "智造云AI-OS启动.cmd" });
 
-            operation = "创建 Windows 快捷方式组件";
-            Type shellType = Type.GetTypeFromProgID("WScript.Shell", true);
-            object shellObj = Activator.CreateInstance(shellType);
-            string iconSource = Path.Combine(targetDir, "branding", "app.ico");
-            string iconRef = File.Exists(iconSource) ? iconSource + ",0" : launcher;
+            string iconFile = Path.Combine(targetDir, "branding", "app.ico");
+            if (!File.Exists(iconFile)) iconFile = hasLauncher ? launcherExe : null;
+            string targetFile = hasLauncher ? launcherExe : launcher;
             foreach (var folder in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.DesktopDirectory })
             {
                 if (folder == Environment.SpecialFolder.DesktopDirectory && !createDesktop) continue;
                 operation = "初始化当前用户的 " + folder + " 文件夹";
                 string link = Path.Combine(ShortcutDirectory(folder, true), "智造云 AI-OS.lnk");
                 operation = "写入快捷方式 " + link;
-                object sc = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shellObj, new object[] { link });
-                Type shortcutType = sc.GetType();
-                shortcutType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { hasLauncher ? launcherExe : launcher });
-                shortcutType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { targetDir });
-                shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "灵泽万川智造云 AI-OS" });
-                shortcutType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { iconRef });
-                shortcutType.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
-                if (!File.Exists(link)) throw new IOException("Windows 未创建快捷方式。");
+                ShellShortcut.Write(link, targetFile, targetDir, iconFile);
+                if (!string.Equals(ShellShortcut.ReadTarget(link), targetFile, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Windows 保存的快捷方式目标不正确。");
             }
 
             operation = "登记当前用户的卸载项";
@@ -138,7 +134,7 @@ class Installer
                 key.SetValue("DisplayName", "灵泽万川智造云 AI-OS");
                 key.SetValue("DisplayVersion", AppVersion);
                 key.SetValue("InstallLocation", targetDir);
-                key.SetValue("DisplayIcon", hasLauncher ? launcherExe : iconRef);
+                key.SetValue("DisplayIcon", hasLauncher ? launcherExe : (iconFile ?? launcher));
                 key.SetValue("UninstallString", "\"" + uninstaller + "\"");
                 key.SetValue("NoModify", 1, Microsoft.Win32.RegistryValueKind.DWord);
                 key.SetValue("NoRepair", 1, Microsoft.Win32.RegistryValueKind.DWord);
@@ -560,4 +556,59 @@ class Installer
 interface IExtractProgress
 {
     void SetProgress(int done, int total, string current);
+}
+
+// Native Unicode shell links in .NET Framework. The method order is the
+// IShellLinkW ABI from ShObjIdl_Core.h, including slots this app does not use.
+internal static class ShellShortcut
+{
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLink { }
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int length, IntPtr findData, uint flags);
+        void GetIDList(out IntPtr idList);
+        void SetIDList(IntPtr idList);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder text, int length);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string text);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int length);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string path);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder text, int length);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string text);
+        void GetHotkey(out ushort hotkey);
+        void SetHotkey(ushort hotkey);
+        void GetShowCmd(out int command);
+        void SetShowCmd(int command);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int length, out int index);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+        void Resolve(IntPtr window, uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+    }
+
+    internal static void Write(string file, string target, string directory, string icon)
+    {
+        var link = (IShellLinkW)new ShellLink();
+        try {
+            link.SetPath(target);
+            link.SetWorkingDirectory(directory);
+            link.SetDescription("灵泽万川智造云 AI-OS");
+            if (icon != null) link.SetIconLocation(icon, 0);
+            ((IPersistFile)link).Save(file, true);
+        } finally { Marshal.FinalReleaseComObject(link); }
+    }
+
+    internal static string ReadTarget(string file)
+    {
+        var link = (IShellLinkW)new ShellLink();
+        try {
+            ((IPersistFile)link).Load(file, 0);
+            var result = new StringBuilder(32768);
+            // SLGP_RAWPATH reads the stored path without searching for or launching a target.
+            link.GetPath(result, result.Capacity, IntPtr.Zero, 4);
+            return result.ToString();
+        } finally { Marshal.FinalReleaseComObject(link); }
+    }
 }
