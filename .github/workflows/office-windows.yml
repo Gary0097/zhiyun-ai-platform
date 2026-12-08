@@ -4,6 +4,10 @@ on:
     branches: [codex/aios-office-18-runtime]
   workflow_dispatch:
     inputs:
+      probe_only:
+        description: Only qualify the Microsoft Defender scan runner
+        type: boolean
+        default: false
       runtime_version:
         description: Stable upstream runtime, blank for the bootstrap snapshot
         type: string
@@ -24,7 +28,28 @@ env:
   PYTHONUTF8: '1'
   QWENPAW_TELEMETRY_DISABLED: '1'
 jobs:
+  defender-ready:
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Defender coverage with a signed Microsoft executable
+        shell: powershell
+        run: |
+          .\scripts\test-defender-scan.ps1
+          .\scripts\scan-windows-installer.ps1 -Artifacts C:/AIOS-Defender-Input -DisposableHostedRunner -Probe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-defender-runner-probe
+          path: ${{ runner.temp }}/defender-runner-probe.json
+          if-no-files-found: warn
+          retention-days: 14
+
   build:
+    if: ${{ !inputs.probe_only }}
     runs-on: windows-2022
     timeout-minutes: 180
     env:
@@ -87,7 +112,7 @@ jobs:
           retention-days: 2
 
   scan:
-    needs: build
+    needs: [build, defender-ready]
     # This Windows 11 image ships with active Defender and Tamper Protection.
     # Scan the exact x64 binary here; install and migration jobs run on x64.
     runs-on: windows-11-arm
@@ -96,20 +121,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Qualify the download directory on this VM before receiving the installer
+        id: protected
+        shell: powershell
+        run: .\scripts\scan-windows-installer.ps1 -Artifacts C:/AIOS-Defender-Input -DisposableHostedRunner -Probe
       - uses: actions/download-artifact@v4
         with:
           name: office-windows-internal-candidate
-          path: C:/AIOS-Defender-Input
+          path: ${{ steps.protected.outputs.directory }}
       - name: Scan exact installer with updated Microsoft Defender
         shell: powershell
-        run: |
-          .\scripts\test-defender-scan.ps1
-          .\scripts\scan-windows-installer.ps1 -Artifacts C:/AIOS-Defender-Input
+        env:
+          AIOS_SCAN_INPUT: ${{ steps.protected.outputs.directory }}
+        run: .\scripts\scan-windows-installer.ps1 -Artifacts $env:AIOS_SCAN_INPUT -DisposableHostedRunner
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: windows-office-defender-scan
-          path: C:/AIOS-Defender-Input/scan.json
+          path: ${{ steps.protected.outputs.directory || runner.temp }}/scan.json
           if-no-files-found: warn
           retention-days: 14
 

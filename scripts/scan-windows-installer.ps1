@@ -1,9 +1,16 @@
 # Run in a dedicated Windows runner before the candidate is executed.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Artifacts)
+param(
+    [Parameter(Mandatory=$true)][string]$Artifacts,
+    [switch]$DisposableHostedRunner,
+    [switch]$Probe
+)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'qa/defender-scan-result.ps1')
-$path = (Resolve-Path -LiteralPath $Artifacts).Path
+. (Join-Path $PSScriptRoot 'qa/defender-runner-path.ps1')
+if ($DisposableHostedRunner) { Assert-DisposableDefenderRunner }
+if ($Probe -and -not $DisposableHostedRunner) { throw 'Use -DisposableHostedRunner to qualify an isolated scan VM.' }
+$path = [IO.Path]::GetFullPath($Artifacts)
 $begin = Get-Date
 $report = [ordered]@{
     result='incomplete'; startedUtc=$begin.ToUniversalTime().ToString('o')
@@ -13,6 +20,21 @@ $report = [ordered]@{
 $exePath = $null
 $log = 'Microsoft-Windows-Windows Defender/Operational'
 try {
+    if ($Probe) {
+        $path = Initialize-DefenderScanDirectory $path (Get-DefenderScanner) $report
+        $report['probeDirectory'] = $path
+        $trusted = @("$env:WINDIR\System32\whoami.exe", (Get-DefenderScanner)) | Where-Object {
+            $signature = Get-AuthenticodeSignature -LiteralPath $_
+            $signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match 'O=Microsoft Corporation'
+        } | Select-Object -First 1
+        if (-not $trusted) { throw 'No trusted Microsoft executable available for the runner scan.' }
+        $report['trustedProbeSource'] = $trusted
+        $probeName = 'defender-host-probe-setup.exe'
+        $probeFile = Join-Path $path $probeName
+        $probeDigest = (Get-FileHash -LiteralPath $trusted -Algorithm SHA256).Hash.ToLowerInvariant()
+        Set-Content -Encoding ASCII -LiteralPath ($probeFile + '.sha256') -Value ($probeDigest + '  ' + $probeName)
+        Copy-Item -LiteralPath $trusted -Destination $probeFile -ErrorAction Stop
+    }
     # The sidecar survives if real-time protection removes the candidate on arrival.
     $digests = @(Get-ChildItem -LiteralPath $path -File -Filter '*-setup.exe.sha256')
     if ($digests.Count -ne 1) { throw 'Expected exactly one installer digest.' }
@@ -72,14 +94,10 @@ try {
     $report['signatureVersion'] = $status.AntivirusSignatureVersion
     $report['signatureLastUpdated'] = $status.AntivirusSignatureLastUpdated.ToUniversalTime().ToString('o')
     $report['engineVersion'] = $status.AMEngineVersion
-    $mp = Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    $scanner = if ($mp) { $mp.FullName } else { Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe' }
+    $scanner = Get-DefenderScanner
     $report['scanner'] = $scanner
-    # Microsoft's documented CheckExclusion results: 0 = excluded, 1 = not
-    # excluded. Never remove exclusions or suppress remediation for this check.
-    & $scanner -CheckExclusion -Path $exe.FullName
-    $report['exclusionCheckExitCode'] = $LASTEXITCODE
+    # All scan subjects must pass the engine's coverage check at their final path.
+    $report.exclusionCheckExitCode = Get-DefenderPathCheck $scanner $exe.FullName
     if ($report.exclusionCheckExitCode -ne 1) { throw 'Could not verify that the installer path is scanned.' }
 
     if (-not (Get-WinEvent -ListLog $log).IsEnabled) { throw 'Defender Operational log is disabled.' }
@@ -129,8 +147,13 @@ try {
 
 $report.result = Get-DefenderScanResult $report
 $report['finishedUtc'] = (Get-Date).ToUniversalTime().ToString('o')
-$report | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $path 'scan.json')
+$receipt = if ($Probe) { Join-Path $env:RUNNER_TEMP 'defender-runner-probe.json' } else { Join-Path $path 'scan.json' }
+$report | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath $receipt
 if ($report.result -ne 'clean') {
-    throw "Defender qualification failed ($($report.result)). See scan.json. $($report.errors -join ' ')"
+    throw "Defender qualification failed ($($report.result)). See $receipt. $($report.errors -join ' ')"
+}
+if ($Probe) {
+    Remove-Item -LiteralPath $probeFile, ($probeFile + '.sha256')
+    if ($env:GITHUB_OUTPUT) { "directory=$path" | Out-File -Encoding utf8 -Append -FilePath $env:GITHUB_OUTPUT }
 }
 Write-Output "PASS Microsoft Defender scan for $($report.sha256)"

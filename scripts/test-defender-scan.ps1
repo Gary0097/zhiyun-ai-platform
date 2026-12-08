@@ -24,3 +24,16 @@ foreach ($test in $tests) {
     if ($result -ne $test.want) { throw "Expected $($test.want), got $result for $($test.changes | ConvertTo-Json)." }
 }
 Write-Output "PASS $($tests.Count) Defender qualification cases."
+
+. (Join-Path $PSScriptRoot 'qa/defender-runner-path.ps1')
+if ($env:OS -eq 'Windows_NT') {
+    $preferences = [pscustomobject]@{
+        ExclusionPath=@('C:\','D:\','C:\unrelated')
+        ExclusionExtension=@('.exe','.log')
+    }
+    $rules = @(Get-DefenderImageExclusions $preferences 'C:\AIOS-Defender-Input\test.exe')
+    if ($rules.Count -ne 2 -or $rules.value -notcontains 'C:\' -or $rules.value -notcontains '.exe') {
+        throw 'Only the matching volume and EXE extension should be eligible for removal.'
+    }
+    Write-Output 'PASS runner exclusion matching.'
+}
