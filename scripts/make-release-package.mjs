@@ -296,7 +296,7 @@ if (offline) {
 
 // 先移除 worktree 的 .git 指针（文件或目录），避免压缩包泄漏本机绝对路径
 const gitEntry = join(workDir, '.git')
-if (existsSync(gitEntry)) {
+if (!wheelBuild && existsSync(gitEntry)) {
   const st = statSync(gitEntry)
   if (st.isDirectory()) rmSync(gitEntry, { recursive: true, force: true })
   else rmSync(gitEntry, { force: true })
@@ -305,7 +305,10 @@ if (existsSync(gitEntry)) {
 try {
   // 跨平台压缩：优先系统 bsdtar（Windows 10+ 自带，大目录远快于 Compress-Archive）
   const windowsTar = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
-  if (cacheArchive) {
+  if (wheelBuild) {
+    const python = process.env.AIOS_BUILD_PYTHON || 'python'
+    execFileSync(python, [join(root, 'scripts', 'package-office-tree.py'), workDir, zipPath], { stdio: 'inherit' })
+  } else if (cacheArchive) {
     const python = join(root, 'apps', 'zhizaoyunAIOS', 'runtime', 'qwenpaw-hub', 'venv', 'Scripts', 'python.exe')
     execFileSync(python, [join(root, 'scripts', 'package-offline-cache.py'), '--source', workDir, '--cache-archive', cacheArchive, '--output', zipPath], { stdio: 'inherit' })
   } else if (process.platform === 'win32' && existsSync(windowsTar)) {
