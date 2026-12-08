@@ -75,9 +75,13 @@ if (runtimeExists) {
 }
 
 // 5) 脚本检查（语法 + 自检）
+const updatesDir = join(root, 'scripts', 'updates')
+const updateTests = readdirSync(updatesDir).filter(name => /^test-.*\.mjs$/.test(name)).sort()
+assert.ok(updateTests.includes('test-runtime-publish.mjs') && updateTests.includes('test-updates.mjs'))
 const commands = [
-  [process.execPath, ['--test', ...['test-updates.mjs', 'test-runtime-protocol.mjs', 'test-runtime-rollout.mjs']
-    .map(name => join(root, 'scripts', 'updates', name))]],
+  [process.execPath, ['--test', ...updateTests.map(name => join(updatesDir, name))]],
+  [process.env.PYTHON || 'python', [join(root, 'scripts', 'updates', 'test-runtime-transaction.py')]],
+  [process.env.PYTHON || 'python', [join(root, 'scripts', 'test-office-distribution.py')]],
   [process.execPath, [join(root, 'scripts', 'test-workspace-paths.mjs')]],
   [process.execPath, [join(root, 'scripts', 'test-hub-config.mjs')]],
   [process.env.PYTHON || 'python', [join(root, 'scripts', 'test-hub-bootstrap.py')]],

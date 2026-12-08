@@ -135,6 +135,29 @@ class OfflineDocuments(unittest.TestCase):
         for word in ("物料编码", "00752", "合计", "85.00"):
             self.assertIn(word, text)
 
+    def test_native_table_keeps_coordinates_and_leading_zeros(self):
+        writer = PdfWriter()
+        page = writer.add_blank_page(width=250, height=240)
+        font = DictionaryObject({NameObject("/Type"): NameObject("/Font"),
+                                 NameObject("/Subtype"): NameObject("/Type1"),
+                                 NameObject("/BaseFont"): NameObject("/Helvetica")})
+        page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({
+            NameObject("/F1"): writer._add_object(font)})})
+        ink = " ".join(f"{x} 40 m {x} 180 l S" for x in (10, 120, 220))
+        ink += " " + " ".join(f"10 {y} m 220 {y} l S" for y in (40, 110, 180))
+        for x, y, text in ((25, 145, "PART"), (150, 145, "QTY"), (25, 75, "00752"), (150, 75, "125")):
+            ink += f" BT /F1 14 Tf {x} {y} Td ({text}) Tj ET"
+        stream = DecodedStreamObject()
+        stream.set_data(ink.encode("ascii"))
+        page[NameObject("/Contents")] = writer._add_object(stream)
+        path = self.root / "原生表.pdf"
+        writer.write(path)
+        def unexpected_ocr(*args):
+            raise AssertionError("Native PDF table should not invoke OCR.")
+        tables = docs.extract(path, ocr=unexpected_ocr)["pages"][0]["tables"]
+        self.assertEqual(tables[0]["rows"], [["PART", "QTY"], ["00752", "125"]])
+        self.assertEqual(tables[0]["bbox"], [10, 60, 220, 200])
+
     def test_scanned_table_excel(self):
         image = Image.new("RGB", (940, 320), "white")
         draw = ImageDraw.Draw(image)

@@ -9,13 +9,13 @@ import { authenticateRuntimeManifest, compareRuntimeVersions, runtimeMetadataNam
 const repository = 'Gary0097/zhiyun-ai-platform'
 const day = 24 * 60 * 60 * 1000
 const channelConfig = JSON.parse(await readFile(new URL('./channel.json', import.meta.url), 'utf8'))
-const officeVersion = runtimePolicy.compatibleProductRange.min
+const officeVersion = JSON.parse(await readFile(new URL('../../apps/zhizaoyunAIOS/product.json', import.meta.url), 'utf8')).version
 
 // A publisher may renew its own expired metadata. Clients must always use their real clock.
-async function channelSnapshot(channel) {
+export async function readRuntimeChannel(channel, { allowExpired = false, keys = channelConfig.publicKeys, fetcher = fetch } = {}) {
   if (!['pilot', 'stable'].includes(channel)) throw Error('Unknown runtime channel')
   const tag = 'aios-runtime-' + channel
-  const response = await fetch('https://api.github.com/repos/' + repository + '/releases/tags/' + tag, {
+  const response = await fetcher('https://api.github.com/repos/' + repository + '/releases/tags/' + tag, {
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'AIOS-runtime-publisher' },
     signal: AbortSignal.timeout(30000)
   })
@@ -25,14 +25,14 @@ async function channelSnapshot(channel) {
   if (release.draft || release.prerelease || release.tag_name !== tag) throw Error('Unexpected channel release')
   const url = name => releaseAsset(release, name, repository)
   const names = runtimeMetadataNames(release)
-  const [raw, signature] = await Promise.all([small(url(names.manifest), 65536), small(url(names.signature), 64)])
+  const [raw, signature] = await Promise.all([small(url(names.manifest), 65536, fetcher), small(url(names.signature), 64, fetcher)])
   const issued = Date.parse(JSON.parse(raw.toString('utf8')).issuedAt)
   if (!Number.isFinite(issued) || issued > Date.now()) throw Error('Invalid channel issue time')
-  const manifest = authenticateRuntimeManifest(raw, signature, channelConfig.publicKeys, {
-    channel, productVersion: officeVersion, now: issued
+  const manifest = authenticateRuntimeManifest(raw, signature, keys, {
+    channel, productVersion: officeVersion, now: allowExpired ? issued : Date.now()
   })
   if (names.sequence !== null && names.sequence !== manifest.componentSequence) throw Error('Channel pointer mismatches signed sequence')
-  return {manifest, url: url(manifest.assets[0].name)}
+  return {manifest, raw, signature, url: url(manifest.assets[0].name)}
 }
 
 export function rolloutPlan(candidate, pilot, stable, now = Date.now()) {
@@ -58,7 +58,7 @@ export function rolloutPlan(candidate, pilot, stable, now = Date.now()) {
 async function main() {
   const [command, version, commit, arg, destination, digest] = process.argv.slice(2)
   if (command === 'plan') {
-    const [pilot, stable] = await Promise.all([channelSnapshot('pilot'), channelSnapshot('stable')])
+    const [pilot, stable] = await Promise.all([readRuntimeChannel('pilot', {allowExpired:true}), readRuntimeChannel('stable', {allowExpired:true})])
     const result = rolloutPlan({version, commit}, pilot?.manifest, stable?.manifest)
     console.log(JSON.stringify(result))
     if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT,
@@ -66,7 +66,7 @@ async function main() {
     return
   }
   if (command === 'fetch-verified') {
-    const snapshot = await channelSnapshot(arg)
+    const snapshot = await readRuntimeChannel(arg, {allowExpired:true})
     const manifest = snapshot?.manifest
     if (!manifest || manifest.componentVersion !== version || manifest.sourceCommit !== commit ||
         manifest.assets[0].sha256 !== digest) throw Error('Channel changed after rollout planning')

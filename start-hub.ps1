@@ -4,6 +4,13 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
 $ProjectRoot = $PSScriptRoot
+$env:QWENPAW_TELEMETRY_DISABLED = '1'
+$RuntimePending = Test-Path -LiteralPath (Join-Path $ProjectRoot 'apps\zhizaoyunAIOS\runtime\runtime-update.pending.json')
+$RuntimeReady = Test-Path -Path (Join-Path $ProjectRoot '.aios-updates\runtime-ready-*.json')
+if ($RuntimePending -or $RuntimeReady) {
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ProjectRoot 'runtime-update.ps1') -BeforeStart
+  if ($LASTEXITCODE -ne 0) { throw '内核更新尚未完成，Hub 启动已推迟。' }
+}
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $IsAdmin) {
   if ($NoElevation) { throw 'Windows Hub 用户隔离环境需要管理员权限（AppContainer），请以管理员身份运行 start-hub.cmd。' }

@@ -58,6 +58,8 @@ def unpack_wheels(source, dest, receipt):
             total = sum(i.file_size for i in entries)
             if not entries or len(entries) > 3000 or total > 12 * 1024**3:
                 raise ValueError('Unexpected runtime component contents or size')
+            if shutil.disk_usage(dest).free < total:
+                raise OSError('Insufficient disk space for offline runtime wheels')
             names = set()
             for entry in entries:
                 if not re.fullmatch(r'wheels/[a-zA-Z0-9_][a-zA-Z0-9_.+!-]*\.whl', entry.filename):
@@ -147,7 +149,12 @@ def install(root, package, receipt, provision, idle_check=lambda root: None):
     (tx / 'quarantine').mkdir()
     staged = tx / 'wheels'
     staged.mkdir()
-    unpack_wheels(package, staged, receipt)
+    try:
+        unpack_wheels(package, staged, receipt)
+    except Exception:
+        # This is a new, private, uncommitted staging directory.
+        shutil.rmtree(tx)
+        raise
     # Retain the exact install-time inputs for audit and subsequent repairs.
     existed = [checked(runtime / item).exists() for item in MANAGED]
     atomic_json(tx / 'plan.json', {'existed': existed})
@@ -178,7 +185,7 @@ def provision_windows(root, runtime, tx, receipt):
     env = dict(os.environ, UV_OFFLINE='1', UV_NO_CONFIG='1', UV_NO_BUILD='1',
                UV_PYTHON_DOWNLOADS='never', UV_NO_INDEX='1',
                UV_CACHE_DIR=str(runtime / 'cache/uv'), UV_FIND_LINKS=str(wheels),
-               PYTHONNOUSERSITE='1', PYTHONIOENCODING='utf-8')
+               PYTHONNOUSERSITE='1', PYTHONIOENCODING='utf-8', QWENPAW_TELEMETRY_DISABLED='1')
     for key in ('PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV'):
         env.pop(key, None)
     for name, extra in [('zhizaoyunAIOS', ''), ('qwenpaw-hub', '[hub]')]:
@@ -193,6 +200,12 @@ def provision_windows(root, runtime, tx, receipt):
             [uv, 'pip', 'check', '--python', python],
         ):
             subprocess.run(command, env=env, cwd=root, check=True, timeout=1800)
+        console = venv / 'Lib/site-packages/qwenpaw/console'
+        if not (console / 'index.html').is_file():
+            raise RuntimeError('Runtime component has no bundled console')
+        brand = [node, root / 'apps/zhizaoyunAIOS/scripts/patch-console-ui.mjs', '--console-dir', console]
+        subprocess.run(brand, env=env, cwd=root, check=True, timeout=300)
+        subprocess.run(brand + ['--check'], env=env, cwd=root, check=True, timeout=300)
         role_script = 'setup-office.mjs' if not extra else 'setup-hub-office.mjs'
         subprocess.run([node, root / 'apps/zhizaoyunAIOS/scripts' / role_script, '--offline'],
                        env=env, cwd=root, check=True, timeout=1800)

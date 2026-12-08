@@ -7,12 +7,17 @@ from tempfile import NamedTemporaryFile
 
 if sys.prefix == sys.base_prefix:
     raise SystemExit("Use the AIOS runtime's virtual environment Python")
-source = Path(__file__).with_name("aios_documents.py").read_bytes()
 root = Path(sys.prefix).resolve()
-destination = Path(sysconfig.get_path("purelib")).resolve() / "aios_documents.py"
-if not destination.is_relative_to(root) or destination.is_symlink():
+purelib = Path(sysconfig.get_path("purelib")).resolve()
+if not purelib.is_relative_to(root):
     raise SystemExit("Invalid AIOS virtual environment module path")
-if not destination.is_file() or destination.read_bytes() != source:
+for name in ("aios_documents.py", "aios_office_browser.py", "aios_offline_defaults.pth"):
+    source = Path(__file__).with_name(name).read_bytes()
+    destination = purelib / name
+    if destination.is_symlink():
+        raise SystemExit(f"Invalid managed module destination: {name}")
+    if destination.is_file() and destination.read_bytes() == source:
+        continue
     with NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
         temporary = Path(handle.name)
         handle.write(source)

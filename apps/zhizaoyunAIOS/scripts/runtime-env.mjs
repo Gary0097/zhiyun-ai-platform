@@ -116,6 +116,7 @@ export function runtimeEnvironment (runtime, env = process.env) {
   const officeReady = process.platform === 'win32' && existsSync(soffice)
   return {
     ...env,
+    QWENPAW_TELEMETRY_DISABLED: '1',
     ...(runtime.python ? { PYTHON: runtime.python } : {}),
     ...(runtime.root ? {
       QWENPAW_PROJECT_RUNTIME: runtime.root,

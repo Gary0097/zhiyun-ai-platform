@@ -304,6 +304,15 @@ try {
   ok(runPatch().status === 0, '重新补丁可恢复文件预览编码修复')
   ok(runPatch(['--check']).status === 0, '恢复后门禁通过')
 
+  // The 2.3.0.post1 minifier combined path and URL declarations.
+  const post1Entry = regressed.replace('let t=e.replace(/^\\/+/,"");const n=', 'const t=e.replace(/^\\/+/,""),n=')
+  assert.notEqual(post1Entry, regressed)
+  writeFileSync(join(assetsDir, entrySrcInHtml()), post1Entry)
+  writeFileSync(join(assetsDir, ENTRY), post1Entry)
+  ok(runPatch(['--check']).status !== 0, '2.3.0.post1 原版文件预览路径修补前门禁拒绝')
+  ok(runPatch().status === 0 && runPatch(['--check']).status === 0, '2.3.0.post1 文件预览声明兼容且通过门禁')
+  assertEsmValid(join(assetsDir, entrySrcInHtml()), '2.3.0.post1 入口')
+
   writeFileSync(pyFile, staticFilesFixture) // 注入：缓存策略回退为一年 immutable
   const checkFail = runPatch(['--check'])
   ok(checkFail.status !== 0, '缓存策略回退时 --check 必须失败（防回归虚绿）')

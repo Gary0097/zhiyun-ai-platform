@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory=$true)][string]$InstallRoot
 )
 $ErrorActionPreference = 'Stop'
+$inspectionPython = (Get-Command python.exe).Source
 $artifactsPath = (Resolve-Path -LiteralPath $Artifacts).Path
 $InstallRoot = [IO.Path]::GetFullPath($InstallRoot)
 if (Test-Path -LiteralPath $InstallRoot) { throw 'Acceptance requires an unused installation directory.' }
@@ -28,19 +29,6 @@ foreach ($name in 'PATH','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','UV_O
 }
 Start-Transcript -LiteralPath (Join-Path $artifactsPath 'acceptance.txt') | Out-Null
 try {
-    $status = Get-MpComputerStatus -ErrorAction Stop
-    if (-not $status.AntivirusEnabled) { throw 'Final installer requires an available Microsoft Defender scan.' }
-    $mp = Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    $scanner = if ($mp) { $mp.FullName } else { Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe' }
-    $scanStart = Get-Date
-    & $scanner -Scan -ScanType 3 -File $exe
-    $scanExitCode = $LASTEXITCODE
-    $detections = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $scanStart -and ($_.Resources -like "*$exe*") })
-    $scan = [ordered]@{ scanExitCode=$scanExitCode; detected=$detections.Count; signatureVersion=$status.AntivirusSignatureVersion; scannedSHA256=(Get-FileHash -LiteralPath $exe).Hash }
-    $scan | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $artifactsPath 'scan.json')
-    if ($scanExitCode -ne 0 -or $detections.Count -gt 0) { throw 'Defender indicated an issue with the final executable.' }
-
     $env:HTTP_PROXY='http://127.0.0.1:9'
     $env:HTTPS_PROXY=$env:HTTP_PROXY
     $env:ALL_PROXY=$env:HTTP_PROXY
@@ -50,6 +38,35 @@ try {
     $env:PYTHONUTF8='1'
     $env:Path="$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\system32\WindowsPowerShell\v1.0"
     Remove-Item Env:PYTHONPATH,Env:PYTHONHOME -ErrorAction SilentlyContinue
+    $firewallGroup = 'AIOS offline acceptance ' + [guid]::NewGuid().ToString('N')
+    $remote = @('0.0.0.1-126.255.255.255','128.0.0.0-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
+    $app = Join-Path $InstallRoot 'apps\zhizaoyunAIOS'
+    $runtime = Join-Path $app 'runtime'
+    $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
+    if ($profiles.Count -eq 0 -or @($profiles | Where-Object { -not $_.Enabled }).Count) { throw 'Windows Firewall profiles are not active.' }
+    function Block-ProgramEgress([string]$program) {
+        $null = New-NetFirewallRule -DisplayName ('AIOS offline ' + $program) -Group $firewallGroup -Program $program -RemoteAddress $remote -Action Block -Direction Outbound -Profile Any
+    }
+    Block-ProgramEgress $exe
+    foreach ($name in @('extras\node\node.exe','extras\libreoffice\program\soffice.exe','extras\libreoffice\program\soffice.bin')) {
+        Block-ProgramEgress (Join-Path $InstallRoot $name)
+    }
+    foreach ($name in @('cache\bin\uv.exe','zhizaoyunAIOS\venv\Scripts\python.exe','qwenpaw-hub\venv\Scripts\python.exe','zhizaoyunAIOS\venv\Scripts\qwenpaw.exe','qwenpaw-hub\venv\Scripts\qwenpaw.exe')) {
+        Block-ProgramEgress (Join-Path $runtime $name)
+    }
+    # Python's zipfile supports the prefix attached by our executable stub.
+    $inspectZip = @'
+import re, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as package:
+    for name in package.namelist():
+        match = re.search(r'(?:^|/)(apps/zhizaoyunAIOS/runtime/cache/python/[A-Za-z0-9._+-]+/pythonw?\.exe)$', name)
+        if match:
+            print(match.group(1))
+'@
+    $pythonHomes = @(& $inspectionPython -I -c $inspectZip $exe)
+    if ($LASTEXITCODE -or $pythonHomes.Count -eq 0) { throw 'Missing managed Python in installer.' }
+    foreach ($relative in $pythonHomes) { Block-ProgramEgress (Join-Path $InstallRoot $relative) }
+    Write-Output 'PASS per-program non-loopback egress blocks for installer, Node, uv, Python, QwenPaw and LibreOffice. Runner management remains online.'
     $process = Start-Process -FilePath $exe -ArgumentList ('--dir "' + $InstallRoot + '"') -PassThru
     if (-not $process.WaitForExit(3600000)) { throw 'Final EXE timed out during offline installation.' }
     if ($process.ExitCode -ne 0) {
@@ -60,7 +77,7 @@ try {
         throw "Final EXE failed with exit code $($process.ExitCode)"
     }
 
-    $app = Join-Path $InstallRoot 'apps\zhizaoyunAIOS'
+    Write-Output 'PASS final Windows EXE installed locally.'
     $python = Join-Path $app 'runtime\zhizaoyunAIOS\venv\Scripts\python.exe'
     $hubPython = Join-Path $app 'runtime\qwenpaw-hub\venv\Scripts\python.exe'
     $env:SOFFICE = Join-Path $InstallRoot 'extras\libreoffice\program\soffice.com'
@@ -71,20 +88,39 @@ try {
     foreach ($id in $deployed) {
         if (-not (Test-Path -LiteralPath (Join-Path $app "workspace\skill_pool\$id\SKILL.md"))) { throw "Unprovisioned skill: $id" }
     }
+    $node = Join-Path $InstallRoot 'extras\node\node.exe'
+    foreach ($role in 'zhizaoyunAIOS','qwenpaw-hub') {
+        $console = Join-Path $runtime ($role + '\venv\Lib\site-packages\qwenpaw\console')
+        if (-not (Test-Path -LiteralPath (Join-Path $console 'index.html'))) { throw "Missing deployed console for $role" }
+        & $node (Join-Path $app 'scripts\patch-console-ui.mjs') --console-dir $console --check
+        if ($LASTEXITCODE) { throw "Console branding failed for $role" }
+    }
+    Write-Output 'PASS both installed branded consoles and all eleven skill definitions.'
     & $python -I (Join-Path $InstallRoot 'scripts\test-office-capabilities.py') --output (Join-Path $env:RUNNER_TEMP 'samples-office')
     if ($LASTEXITCODE) { throw 'Offline Office file generation or formula recalculation failed.' }
+    Write-Output 'PASS installed Office tools and formula recalculation.'
     & $python -I (Join-Path $InstallRoot 'scripts\test-offline-documents.py') --installed --cjk-font (Join-Path $InstallRoot 'extras\libreoffice\share\fonts\truetype\NotoSansSC.ttf')
     if ($LASTEXITCODE) { throw 'Installed local OCR or document conversion failed.' }
+
+    Write-Output 'PASS Chinese OCR, mixed PDF, images and Office conversion.'
+    & $python -I -m aios_office_browser --check
+    if ($LASTEXITCODE) { throw 'Offline local browser integration failed.' }
+    Write-Output 'PASS installed QwenPaw browser SDK against a local test page.'
 
     . (Join-Path $PSScriptRoot 'updates\recovery.ps1')
     Stop-UpdateServices $InstallRoot
     [IO.File]::WriteAllText((Join-Path $InstallRoot '.synthetic-runtime-acceptance'), 'synthetic-only')
+    & $python (Join-Path $InstallRoot 'scripts\test-runtime-upgrade.py') --root $InstallRoot --output (Join-Path $env:RUNNER_TEMP 'isolated-kernel-auth')
+    if ($LASTEXITCODE) { throw 'Native runtime login, version, file download or restart failed.' }
+    Write-Output 'PASS single-user and Hub login, authorized download, version and restart.'
     & $hubPython (Join-Path $InstallRoot 'scripts\test-hub-office-windows.py') --root $InstallRoot --output (Join-Path $InstallRoot 'hub-acceptance')
     if ($LASTEXITCODE) { throw 'Native Hub tenant isolation or offline conversion failed.' }
+    Write-Output 'PASS native Hub tenant isolation and offline conversion.'
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File (Join-Path $PSScriptRoot 'test-runtime-update-windows.ps1') -InstallRoot $InstallRoot -Component $component
     if ($LASTEXITCODE) { throw 'Offline runtime update or recovery failed.' }
     Write-Output 'PASS final installer, bundled dependencies, offline OCR/Office, Hub isolation and signed runtime update.'
 } finally {
+    if ($firewallGroup) { Get-NetFirewallRule -Group $firewallGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule }
     foreach ($key in $before.Keys) { [Environment]::SetEnvironmentVariable($key, $before[$key]) }
     Stop-Transcript | Out-Null
 }

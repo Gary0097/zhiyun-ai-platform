@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test scripts/updates/test-updates.mjs scripts/updates/test-runtime-protocol.mjs scripts/updates/test-runtime-rollout.mjs scripts/updates/test-runtime-publish.mjs
+      - run: node --test scripts/updates/test-updates.mjs scripts/updates/test-runtime-protocol.mjs scripts/updates/test-runtime-rollout.mjs scripts/updates/test-runtime-publish.mjs scripts/updates/test-runtime-export.mjs
 
   plan:
     needs: protocol

@@ -23,13 +23,13 @@ export function validateManifest(m, tag) {
   }
   return m
 }
-export function authenticate(raw, signature, keys, tag) {
+export function authenticate(raw, signature, keys, tag, validate = validateManifest) {
   if (!Array.isArray(keys) || !keys.length) throw Error('此安装尚未配置可信更新公钥，请先安装启用签名更新的正式安装包')
   const valid = keys.some(pem => {
     try { const key = createPublicKey(pem); return key.asymmetricKeyType === 'ed25519' && verify(null, raw, key, signature) } catch { return false }
   })
   if (!valid) throw Error('更新签名无效，已拒绝安装')
-  return validateManifest(JSON.parse(raw.toString('utf8')), tag)
+  return validate(JSON.parse(raw.toString('utf8')), tag)
 }
 export async function small(url, max = 1024 * 1024, fetcher = fetch) {
   const r = await fetcher(url, { headers: { 'User-Agent': 'Zhizaoyun-AIOS-Updater', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(30000) })

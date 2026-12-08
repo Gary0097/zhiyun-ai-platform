@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign, createHash, createPublicKey } from 'node:crypto'
-import { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authenticate, compare, config, download, releaseAsset, small, validateManifest } from './protocol.mjs'
@@ -134,4 +134,85 @@ test('dual-entry publication rejects missing, tampered or mismatched signed asse
     rmSync(join(directory, 'aios-update.json'))
     await assert.rejects(verify())
   } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('office product selects only its edition across release pages and reports unsigned updates without a download', async () => {
+  const { findUpdate } = await import('./client.mjs')
+  const settings = {repository:'org/repo', publicKeys:keys}
+  const product = {edition:'office', version:'1.8.0'}
+  const standard = {tag_name:'v20.0.0', assets:[]}
+  const first = [standard, {tag_name:'aios-office-v1.8.0', assets:[]}, ...Array(18).fill({tag_name:'v3.0.0-beta'})]
+  const old = {tag_name:'aios-office-v1.6.1', assets:[]}
+  const check = (pages) => findUpdate(settings, product, 'win32', 'x64', async url => {
+    assert.match(url, /\/releases\?per_page=20&page=\d+$/)
+    return Buffer.from(JSON.stringify(pages[Number(new URL(url).searchParams.get('page')) - 1]))
+  })
+  const unchanged = await check([first,[old,{tag_name:'aios-office-v4.0.0',draft:true},{tag_name:'aios-office-v2.0.0',prerelease:true}]])
+  assert.equal(unchanged.available, false)
+  assert.equal(unchanged.current, '1.8.0')
+  const pending = await check([first,[old,{tag_name:'aios-office-v1.9.0',assets:[]}]])
+  assert.equal(pending.status, 'unsigned')
+  assert.equal(pending.available, false)
+  assert.equal(pending.assetUrl, undefined)
+})
+
+test('office full installer checks exact office tag, signed edition, architecture and trusted asset source', async () => {
+  const { findUpdate } = await import('./client.mjs')
+  const repo = 'org/repo'
+  const tag = 'aios-office-v1.9.0'
+  const base = `https://github.com/${repo}/releases/download/${tag}/`
+  const installer = {...asset, name:'zhiyun-ai-os-v1.9.0-setup.exe', arch:'x64'}
+  const signed = {schema:2, product:'zhiyun-ai-os', edition:'office', channel:'stable',
+    version:'1.9.0', commit:'b'.repeat(40), assets:[installer]}
+  const check = (value, arch = 'x64', good = true) => {
+    const names = ['aios-office-update.json', 'aios-office-update.sig', installer.name]
+    const release = {tag_name:tag, assets:names.map(name => ({name, browser_download_url:base + name}))}
+    const raw = Buffer.from(JSON.stringify(value))
+    return findUpdate({repository:repo, publicKeys:keys}, {edition:'office',version:'1.8.0'},
+      'win32', arch, async url => {
+        if (url.includes('/releases?')) return Buffer.from(JSON.stringify([release]))
+        if (url === base + names[0]) return raw
+        if (url === base + names[1]) return good ? sign(null, raw, privateKey) : Buffer.alloc(64)
+        throw Error('unexpected URL: ' + url)
+      })
+  }
+  assert.equal((await check(signed)).assetUrl, base + installer.name)
+  assert.equal((await check(signed, 'arm64')).available, false)
+  await assert.rejects(check({...signed, edition:'standard'}))
+  await assert.rejects(check({...signed, version:'1.8.3'}))
+  await assert.rejects(check(signed, 'x64', false), /签名/)
+})
+
+test('legacy installed product trusts only the original standard signature format and v-prefixed tags', async () => {
+  const { findUpdate } = await import('./client.mjs')
+  const repo = 'org/repo', tag = 'v2.2.1'
+  const base = `https://github.com/${repo}/releases/download/${tag}/`
+  const names = ['aios-update.json','aios-update.sig',asset.name]
+  const release = {tag_name:tag, assets:names.map(name => ({name,browser_download_url:base + name}))}
+  const result = await findUpdate({repository:repo, publicKeys:keys},
+    {edition:'standard',version:'2.2.0'}, 'win32', 'x64', async url => {
+      if (url.includes('/releases?')) return Buffer.from(JSON.stringify([{tag_name:'aios-office-v99.0.0'},release]))
+      if (url === base + names[0]) return raw
+      if (url === base + names[1]) return sign(null, raw, privateKey)
+      throw Error('unexpected URL: ' + url)
+    })
+  assert.equal(result.assetUrl, base + asset.name)
+  assert.equal(result.version, '2.2.1')
+})
+
+test('a missing office product marker cannot fall back to a standard installation', async () => {
+  const { installedProduct } = await import('./client.mjs')
+  const directory = mkdtempSync(join(tmpdir(), 'aios-product-id-'))
+  try {
+    const app = join(directory, 'apps', 'zhizaoyunAIOS')
+    const skills = join(directory, 'skills', 'office')
+    mkdirSync(app, {recursive:true})
+    writeFileSync(join(app, 'qwenpaw.lock.json'), '{"version":"2.2.1"}')
+    assert.deepEqual(installedProduct(directory), {edition:'standard', version:'2.2.1'})
+    mkdirSync(skills, {recursive:true})
+    writeFileSync(join(skills, 'office-pack.json'), '{}')
+    assert.throws(() => installedProduct(directory), /办公发行标识/)
+    writeFileSync(join(app, 'product.json'), '{"id":"zhiyun-ai-os","edition":"office","version":"1.8.0"}')
+    assert.equal(installedProduct(directory).version, '1.8.0')
+  } finally { rmSync(directory, {recursive:true,force:true}) }
 })

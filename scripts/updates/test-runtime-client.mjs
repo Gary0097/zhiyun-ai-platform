@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { acquire, discover, readInstalledRuntime } from './runtime-client.mjs'
+import { acquire, discover, readInstalledRuntime, stageComponent, readStagedComponent } from './runtime-client.mjs'
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(),'aios-component-'))
@@ -66,4 +66,16 @@ test('network pointer selects immutable signed metadata and matches sequence',as
   assert.equal(urls.length,4)
   const bad=async url=>url.includes('api.github.com') ? new Response(JSON.stringify({tag_name:'aios-runtime-stable',body:'aios-runtime-sequence: 36'})) : new Response(url.endsWith('.json')?f.raw:f.sig)
   await assert.rejects(()=>discover(f.root,{fetcher:bad}),/pointer/)
+})
+
+test('verified staging activates offline even after the removable feed is gone', async t=>{
+  const f=fixture(t)
+  const release=await discover(f.root,{bundleDirectory:f.usb})
+  const archive=await stageComponent(f.root,release)
+  rmSync(f.usb,{recursive:true})
+  const staged=await readStagedComponent(f.root,'stable')
+  assert.equal(staged.archive,archive)
+  assert.equal(staged.release.version,release.version)
+  writeFileSync(archive,Buffer.alloc(f.asset.size))
+  await assert.rejects(()=>readStagedComponent(f.root,'stable'),/digest mismatch/)
 })

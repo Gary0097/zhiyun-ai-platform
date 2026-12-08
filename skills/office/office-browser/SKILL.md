@@ -11,6 +11,10 @@ metadata:
 
 无公网环境使用现场已配置的浏览器和获准访问的内网站点。浏览器工具或驱动不可用时报告配置状态，现场任务不自动下载驱动。
 
+## 本地浏览器诊断
+
+在当前 AIOS 运行环境执行 `python -I -m aios_office_browser --check`。它优先读取配置和系统默认 Chromium，Windows 同时检测标准位置的 Edge、Chrome，并在隔离的本机网页上实际读取和点击。返回的 `local_page_verified` 为 true 表示这次测试通过。使用指定的本地浏览器可加 `--executable "C:/现场安装目录/chrome.exe"`。如果仅检测到系统安装目录中的浏览器而 AIOS 的默认启动失败，在当前工作区“浏览器”配置的 `browser.executable_path` 填入返回的绝对路径后重试。没有可用浏览器时保留文件办公能力，说明浏览器组件缺失。
+
 ## 1. 使用原则
 
 - 网页内的任务**一律用本技能**；本地文件与程序操作转 `office-computer`。

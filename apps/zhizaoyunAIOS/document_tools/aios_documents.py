@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import sys
 from math import ceil, floor
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -363,7 +364,10 @@ def process(source, target):
         # Copy into an exclusively created destination. Never replace a competing
         # writer or the input. Publish by hardlink when the filesystem supports it.
         try:
-            os.link(stage, target)
+            if os.name == "nt":
+                os.rename(stage, target)  # Windows rename fails if the destination exists.
+            else:
+                os.link(stage, target)
         except FileExistsError:
             raise
         except OSError:
@@ -382,6 +386,8 @@ def process(source, target):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("input", type=Path)
     cli.add_argument("output", type=Path)

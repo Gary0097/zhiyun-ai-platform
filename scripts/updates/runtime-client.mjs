@@ -96,7 +96,7 @@ function componentState(root, raw, sig, channel, pointer=null, feed, source) {
     throw Error('Previously installed sequence reused with different contents')
   }
   if (sequence < current.componentSequence || delta < 0) throw Error('Runtime feed is older than the installed component')
-  const available = sequence > current.componentSequence && delta >= 0
+  const available = sequence > current.componentSequence && (delta > 0 || asset.sha256 !== current.sha256)
   return { available, current: current.version, version, componentSequence: sequence, channel,
     raw, sig, asset, feed, source }
 }

@@ -20,19 +20,19 @@ def main(root, output, single_port, hub_port):
     if os.name != 'nt':
         raise RuntimeError('Windows process-tree acceptance; use Windows')
     app = root / 'apps/zhizaoyunAIOS'
-    lock = json.loads((app / 'qwenpaw.lock.json').read_text(encoding='utf-8'))
-    expected_version = lock['version']
-    workspace = app / 'workspace'
+    workspace = output / 'working'
     # Prevent accidentally registering test accounts in an existing installation.
     marker = root / '.synthetic-runtime-acceptance'
     if not marker.is_file() or marker.read_text().strip() != 'synthetic-only':
         raise RuntimeError('Explicit synthetic distribution marker required')
     output.mkdir(parents=True, exist_ok=True)
-    python = app / 'runtime/zhizaoyunAIOS/venv/Scripts/python.exe'
-    command = python.with_name('qwenpaw.exe')
+    expected_version = subprocess.check_output(
+        [root / 'extras/node/node.exe', root / 'scripts/updates/runtime-client.mjs', 'expected-version'],
+        cwd=root, text=True).strip()
+    credentials = {'username': 'synthetic-upgrade-admin', 'password': secrets.token_urlsafe(24)}
     env = dict(os.environ, PYTHONUTF8='1', QWENPAW_WORKING_DIR=str(workspace),
                QWENPAW_HOME=str(workspace), QWENPAW_SECRET_DIR=str(workspace / 'secret'),
-               QWENPAW_AUTH_ENABLED='true')
+               QWENPAW_AUTH_ENABLED='true', QWENPAW_TELEMETRY_DISABLED='1')
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     results = []
 
@@ -47,7 +47,9 @@ def main(root, output, single_port, hub_port):
         with socket.socket() as s:
             if s.connect_ex(('127.0.0.1', port)) == 0:
                 raise RuntimeError('Acceptance port already occupied')
-        arguments = [str(command), kind, '--host', '127.0.0.1', '--port', str(port)]
+        runtime = 'qwenpaw-hub' if kind == 'hub' else 'zhizaoyunAIOS'
+        python = app / 'runtime' / runtime / 'venv/Scripts/python.exe'
+        arguments = [str(python.with_name('qwenpaw.exe')), kind, '--host', '127.0.0.1', '--port', str(port)]
         if kind == 'hub':
             arguments += ['--config', str(root / 'hub.yaml')]
         with (output / f'{kind}-{int(restart)}.log').open('w', encoding='utf-8') as log:
@@ -65,12 +67,14 @@ def main(root, output, single_port, hub_port):
                 else:
                     raise TimeoutError(f'{kind} not ready')
                 elapsed = round(time.monotonic() - start, 3)
-                if not restart and not state.get('has_users'):
-                    request(port, '/api/auth/register', {
-                        'username': 'synthetic-upgrade-admin', 'password': secrets.token_urlsafe(24)})
+                if not restart:
+                    assert not state['has_users'], 'The acceptance workspace must start with no accounts'
+                    request(port, '/api/auth/register', credentials)
                 state = request(port, '/api/auth/status')
+                assert state['has_users'], 'Registration did not survive restart'
                 if kind == 'app':
                     assert state['enabled'] and state['has_users']
+                    token = request(port, '/api/auth/login', credentials)['token']
                     version = request(port, '/api/version')
                     assert version['version'] == expected_version, version
                     try:
@@ -85,7 +89,8 @@ def main(root, output, single_port, hub_port):
                     sample.write_text('Synthetic Unicode file delivery', encoding='utf-8')
                     query = urllib.parse.urlencode({'root': 'workspace', 'path': name})
                     url = f'http://127.0.0.1:{port}/api/agents/default/workspace/file-download?{query}'
-                    with client.open(url, timeout=10) as response:
+                    download = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
+                    with client.open(download, timeout=60) as response:
                         assert response.read() == sample.read_bytes()
                 else:
                     # Existing downstream safe-bind query must still understand the
@@ -106,7 +111,7 @@ def main(root, output, single_port, hub_port):
                             break
                     time.sleep(.2)
 
-    workspace.mkdir(parents=True, exist_ok=True)
+    workspace.mkdir(parents=True, exist_ok=False)
     sentinel = workspace / 'synthetic-preserved-document.txt'
     sentinel.write_text('Synthetic upgrade preservation fixture', encoding='utf-8')
     run('app', single_port)

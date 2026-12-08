@@ -1,8 +1,11 @@
 """Distribution checks for the bundled runtime, traditional EXE and component ZIP."""
+import hashlib
 import io
+import json
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -84,6 +87,23 @@ class OfficeDistributionTests(unittest.TestCase):
         extra.write_text('cache data')
         with self.assertRaisesRegex(ValueError, 'uv cache'):
             audit(self.root / 'stage')
+
+    def test_reviewed_ocr_wheel_still_checks_the_actual_model(self):
+        filename = 'rapidocr_onnxruntime-1.4.4-py3-none-any.whl'
+        wheel = self.root / filename
+        wheel.write_bytes(zipped({
+            'rapidocr_onnxruntime-1.4.4.dist-info/METADATA': (
+                'Name: rapidocr-onnxruntime\nVersion: 1.4.4\nLicense: Apache-2.0\n'),
+            'rapidocr_onnxruntime/config.yaml': b'local config',
+            'rapidocr_onnxruntime/models/det.onnx': b'wrong local weights',
+        }))
+        lock = {'distribution': 'rapidocr-onnxruntime', 'version': '1.4.4', 'codeLicense': 'Apache-2.0',
+                'wheelSha256': digest(wheel), 'configSha256': hashlib.sha256(b'local config').hexdigest(),
+                'models': {'det.onnx': hashlib.sha256(b'reviewed local weights').hexdigest()}}
+        (self.root / 'MODELS.json').write_text(json.dumps(lock))
+        with patch.dict(api['verify_ocr_wheel'].__globals__, {'OCR_NOTICE_DIR': self.root}):
+            with self.assertRaisesRegex(ValueError, 'model/config digest mismatch'):
+                audit(wheel, require_ocr=True)
 
     def test_rejects_tampered_record_and_restricted_unpacked_content(self):
         self.clean_wheel()

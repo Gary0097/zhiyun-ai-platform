@@ -29,9 +29,13 @@ export async function verifyOfficePayload (root, manifest) {
 }
 
 export function documentToolFingerprint (appRoot, python) {
-  const source = join(appRoot, 'document_tools', 'aios_documents.py')
-  const installed = join(dirname(dirname(python)), 'Lib', 'site-packages', 'aios_documents.py')
-  return createHash('sha256').update(readFileSync(source)).update(readFileSync(installed)).digest('hex')
+  const installed = join(dirname(dirname(python)), 'Lib', 'site-packages')
+  const fingerprint = createHash('sha256')
+  for (const name of ['aios_documents.py', 'aios_office_browser.py', 'aios_offline_defaults.pth']) {
+    fingerprint.update(readFileSync(join(appRoot, 'document_tools', name)))
+    fingerprint.update(readFileSync(join(installed, name)))
+  }
+  return fingerprint.digest('hex')
 }
 
 export function installDocumentTool (appRoot, python) {

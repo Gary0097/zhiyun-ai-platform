@@ -22,6 +22,7 @@ permissions:
   contents: read
 env:
   PYTHONUTF8: '1'
+  QWENPAW_TELEMETRY_DISABLED: '1'
 jobs:
   build:
     runs-on: windows-2022
@@ -41,7 +42,7 @@ jobs:
           node-version: '22'
       - uses: astral-sh/setup-uv@v6
         with:
-          version: '0.8.22'
+          version: '0.13.9'
           enable-cache: false
       - name: Build the redistributable runtime and office wheelhouse
         shell: pwsh
@@ -85,10 +86,10 @@ jobs:
           compression-level: 0
           retention-days: 2
 
-  acceptance:
+  scan:
     needs: build
     runs-on: windows-2022
-    timeout-minutes: 180
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -97,18 +98,67 @@ jobs:
         with:
           name: office-windows-internal-candidate
           path: candidate
-      - name: Scan and install the actual EXE, exercise offline skills and runtime recovery
+      - name: Scan exact installer with updated Microsoft Defender
+        shell: powershell
+        run: .\scripts\scan-windows-installer.ps1 -Artifacts candidate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-office-defender-scan
+          path: candidate/scan.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  bootstrap-migration:
+    needs: scan
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: office-windows-internal-candidate
+          path: candidate
+      - name: Upgrade the released 1.6.1 installation and log in using the original account
+        shell: powershell
+        run: .\scripts\test-office-bootstrap-migration.ps1 -Artifacts candidate
+
+  acceptance:
+    needs: scan
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: office-windows-internal-candidate
+          path: candidate
+      - name: Install the actual EXE, exercise offline skills and runtime recovery
         shell: powershell
         run: .\scripts\test-windows-bundle.ps1 -Artifacts candidate -InstallRoot (Join-Path $env:RUNNER_TEMP 'AIOS offline 体验')
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: windows-office-acceptance-log
-          path: |
-            candidate/acceptance.txt
-            candidate/scan.json
+          path: candidate/acceptance.txt
           if-no-files-found: warn
           retention-days: 14
+  deliver:
+    needs: [acceptance, bootstrap-migration]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: office-windows-internal-candidate
+          path: candidate
       - uses: actions/upload-artifact@v4
         with:
           name: office-windows-verified

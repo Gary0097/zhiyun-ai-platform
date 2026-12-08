@@ -7,6 +7,7 @@ param(
   [Parameter(ParameterSetName='BeforeStart', Mandatory=$true)][switch]$BeforeStart,
   [Parameter(ParameterSetName='Download', Mandatory=$true)][switch]$DownloadOnly,
   [Parameter(ParameterSetName='Recover', Mandatory=$true)][switch]$Recover,
+  [Parameter(ParameterSetName='Export', Mandatory=$true)][string]$ExportUsb,
   [Parameter(ParameterSetName='Scheduled', Mandatory=$true)][switch]$Scheduled,
   [Parameter(ParameterSetName='Check')][Parameter(ParameterSetName='Apply')][Parameter(ParameterSetName='Download')][string]$BundleDirectory,
   [ValidateSet('stable','pilot')][string]$Channel='stable',
@@ -18,6 +19,11 @@ if (Test-Path -LiteralPath (Join-Path $root '.git')) { throw 'Runtime update is 
 $node = Join-Path $root 'extras\node\node.exe'
 $client = Join-Path $root 'scripts\updates\runtime-client.mjs'
 if (-not (Test-Path -LiteralPath $node)) { throw 'Bundled node.exe missing. Repair the installation first.' }
+if ($PSCmdlet.ParameterSetName -eq 'Export') {
+  & $node (Join-Path $root 'scripts\updates\export-usb.mjs') $Channel $ExportUsb
+  if ($LASTEXITCODE -ne 0) { throw 'USB component export failed.' }
+  return
+}
 . (Join-Path $root 'scripts\updates\recovery.ps1')
 $rootDigest = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant()))
 $taskName = 'AIOS-Runtime-' + ([BitConverter]::ToString($rootDigest).Replace('-','').Substring(0,16))
@@ -25,7 +31,7 @@ if ($Register) {
   if (-not $PSBoundParameters.ContainsKey('Channel') -and -not $PSBoundParameters.ContainsKey('WindowStartHour') -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) { return }
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
   $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $PSCommandPath + '" -Scheduled -Channel ' + $Channel + ' -WindowStartHour ' + $WindowStartHour
-  $action = New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument $arguments
+  $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument $arguments
   $triggers = @(foreach ($offset in 0,6,12,18) {
     New-ScheduledTaskTrigger -Daily -At ([datetime]::Today.AddHours(($WindowStartHour+$offset)%24))
   })

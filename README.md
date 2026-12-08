@@ -27,6 +27,8 @@ install-oneclick.cmd
 免 Git 用户也可下载 `https://github.com/Gary0097/zhiyun-ai-platform/archive/refs/heads/aios-office.zip`，
 解压后运行 `install-oneclick.cmd`（Linux 为 `install-oneclick.sh`）。
 
+如果原来有智能体使用 Codex 或 Qoder 后端，QwenPaw 2.3 将它们移到了独立插件。管理员可在原工作区设置 `QWENPAW_WORKING_DIR` 后，用新版本的 `qwenpaw plugin migrate-legacy-harnesses --plugin-dir <本地插件目录> --dry-run` 检查受影响的智能体。备齐报告列出的插件包和依赖后，将 `--dry-run` 改为 `--apply`，完成迁移后重启服务。
+
 ## 品牌层插件（#126）
 
 品牌化的主体已迁移为官方前端扩展插件 `plugins/aios-brand`（顶栏 Logo 槽位、帮助中心路由与菜单、蓝绿主题、隐藏外链入口），
@@ -109,6 +111,7 @@ start-hub.cmd   :: 首次自动安装 Hub 环境（QwenPaw Hub 与单机运行�
 
 ## 文档
 
+- [办公 1.8 安装、内核更新与扫描件识别](docs/operations/OFFICE-18-RUNTIME.md)
 - 产品需求：[PRD V7.0（智造云 AIOS 办公版 1.8.0）](docs/product/PRD-V7.0-AIOS-2.2.0.md)
 - 使用说明：[docs/user-manual](docs/user-manual/README.md)（v1.x 手册，参见对应版本发布记录）
 - QwenPaw 官方文档：https://qwenpaw.agentscope.io/
