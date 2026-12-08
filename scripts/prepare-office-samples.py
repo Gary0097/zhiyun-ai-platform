@@ -4,6 +4,7 @@ from datetime import datetime
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -102,18 +103,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--font", required=True, type=Path)
-    parser.add_argument("--wheels", type=Path, help="Use Pillow and XlsxWriter from the verified Windows wheelhouse")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--wheels", type=Path, help="Use Pillow and XlsxWriter from the verified Windows wheelhouse")
+    source.add_argument("--worker-modules", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    with TemporaryDirectory() as temp:
-        if args.wheels:
-            for prefix in ("pillow", "xlsxwriter"):
-                candidates = [p for p in args.wheels.iterdir() if p.name.lower().startswith(prefix+"-") and p.suffix == ".whl"]
-                if len(candidates) != 1:
-                    parser.exit(1, f"Expected one verified {prefix} wheel\n")
-                with ZipFile(candidates[0]) as wheel:
-                    wheel.extractall(temp)
-            sys.path.insert(0, temp)
+    if not args.wheels:
+        if args.worker_modules:
+            sys.path.insert(0, str(args.worker_modules))
         generate(args.output, args.font)
+        return
+
+    # Windows keeps imported native modules locked until their process exits.
+    # Only the worker imports Pillow, so even a failed build can clean its wheel files.
+    with TemporaryDirectory(prefix="aios-office-samples-") as temp:
+        for prefix in ("pillow", "xlsxwriter"):
+            candidates = [p for p in args.wheels.iterdir() if p.name.lower().startswith(prefix+"-") and p.suffix == ".whl"]
+            if len(candidates) != 1:
+                parser.exit(1, f"Expected one verified {prefix} wheel\n")
+            with ZipFile(candidates[0]) as wheel:
+                wheel.extractall(temp)
+        subprocess.run([sys.executable, "-I", "-S", str(Path(__file__).resolve()),
+                        "--worker-modules", temp, "--output", str(args.output),
+                        "--font", str(args.font)], check=True)
 
 
 if __name__ == "__main__":
