@@ -39,13 +39,16 @@ async function latestForEdition(repository, edition, read) {
   }
 }
 
-function validateOfficeManifest(m, tag) {
+export function validateOfficeManifest(m, tag) {
   if (m?.schema !== 2 || m.product !== 'zhiyun-ai-os' || m.edition !== 'office' || m.channel !== 'stable' ||
       tag !== 'aios-office-v' + m.version || compare(m.version, m.version) !== 0 ||
       !/^[a-f0-9]{40}$/.test(m.commit) || !Array.isArray(m.assets) || m.assets.length !== 1) {
     throw Error('办公整包签名清单的产品、标签、渠道或版本不匹配。')
   }
   const asset = m.assets[0]
+  if (typeof asset?.publisherCertSha256 !== 'string' || asset.publisherCertSha256.length !== 64 || !/^[a-f0-9]{64}$/.test(asset.publisherCertSha256)) {
+    throw Error('办公整包的签名清单缺少有效的 Authenticode 发布者证书摘要。安装已停止。')
+  }
   if (asset.platform !== 'win32' || asset.arch !== 'x64' || asset.name !== `zhiyun-ai-os-v${m.version}-setup.exe` ||
       !/^[a-f0-9]{64}$/.test(asset.sha256) || !Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > 16 * 1024 ** 3) {
     throw Error('办公整包签名资产不匹配。')
@@ -75,7 +78,8 @@ export async function findUpdate(settings, product, platform = process.platform,
   const manifest = authenticate(raw, signature, publicKeys, release.tag_name, office ? validateOfficeManifest : validateManifest)
   const asset = manifest.assets.find(a => a.platform === platform && (!office || a.arch === arch))
   if (!asset) return {available:false, current, edition, version, status:'unsupported-platform', message:'新版尚未提供当前平台的安装包。'}
-  return {available:true, current, edition, version, size:asset.size, sha256:asset.sha256, release:releaseUrl, asset, assetUrl:releaseAsset(release, asset.name, repository)}
+  return {available:true, current, edition, version, size:asset.size, sha256:asset.sha256,
+    ...(office ? {publisherCertSha256:asset.publisherCertSha256} : {}), release:releaseUrl, asset, assetUrl:releaseAsset(release, asset.name, repository)}
 }
 
 async function main(command) {

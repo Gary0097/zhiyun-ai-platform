@@ -11,6 +11,7 @@ $mutex = New-Object Threading.Mutex($false, 'Local\ZhizaoyunAIOS.Update')
 $locked = $false
 $transaction = $null
 $progressForm = $null
+$officeInstaller = $null
 function Show-UpdateStatus([string]$Text) {
     if ($CheckOnly) { return }
     if (-not $script:progressForm) {
@@ -76,6 +77,12 @@ try {
     Show-UpdateStatus '正在下载并校验更新包，请稍候…'
     $package = Invoke-UpdateClient 'download'
     if (-not $package.available -or $package.version -ne $info.version -or $package.edition -ne $info.edition -or $package.sha256 -ne $info.sha256) { throw '更新版本已变化，请重新检查。' }
+    if ($info.edition -eq 'office') {
+        if ($package.publisherCertSha256 -cne $info.publisherCertSha256) { throw '授权发布者证书已变化，请重新检查更新。' }
+        # Hold the actual downloaded EXE against replacement or modification through CreateProcess.
+        $officeInstaller = [IO.File]::Open($package.path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        & (Join-Path $Root 'scripts/updates/assert-office-publisher.ps1') -Installer $package.path -PublisherCertSha256 $info.publisherCertSha256 | Out-Null
+    }
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $package.path).Hash.ToLowerInvariant() -ne $package.sha256) { throw '安装前校验失败。' }
     Show-UpdateStatus '正在停止本安装服务，准备完整备份…'
     Stop-UpdateServices $Root
@@ -91,6 +98,7 @@ try {
     $installInfo.UseShellExecute = $false; $installInfo.CreateNoWindow = $true
     $installInfo.EnvironmentVariables['AIOS_UPDATE_TRANSACTION'] = $transaction
     $installer = [Diagnostics.Process]::Start($installInfo)
+    if ($officeInstaller) { $officeInstaller.Dispose(); $officeInstaller = $null }
     while (-not $installer.WaitForExit(100)) { [Windows.Forms.Application]::DoEvents() }
     if ($installer.ExitCode -ne 0) { throw "安装器失败（$($installer.ExitCode)），请使用保留的备份恢复。" }
     $appRoot = Join-Path $Root 'apps/zhizaoyunAIOS'
@@ -124,6 +132,7 @@ try {
     if ($CheckOnly) { Write-Error $message } else { [Windows.Forms.MessageBox]::Show($message, '更新未完成', 'OK', 'Error') | Out-Null }
     exit 1
 } finally {
+    if ($officeInstaller) { $officeInstaller.Dispose() }
     if ($progressForm) { $progressForm.Dispose() }
     if ($locked) { $mutex.ReleaseMutex() }
     $mutex.Dispose()

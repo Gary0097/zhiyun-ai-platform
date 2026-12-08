@@ -159,6 +159,30 @@ export async function readStagedComponent(root, channel) {
   return {release,archive}
 }
 
+class FeedUnreachable extends Error {}
+
+export async function scheduledRelease(root, channel, fetcher = fetch) {
+  // A network failure can leave an office site offline through the maintenance
+  // window. An explicit server response or invalid signature must still surface.
+  const remote = async (...args) => {
+    try { return await fetcher(...args) }
+    catch (error) {
+      // Once the server supplies a channel pointer, do not pass over a release
+      // it identifies just because its metadata cannot be downloaded.
+      if (!args[0].startsWith('https://api.github.com/')) throw error
+      throw new FeedUnreachable('Component feed unreachable: ' + error.message)
+    }
+  }
+  try {
+    return { release: await discover(root, { channel, fetcher: remote }), fromCache: false }
+  } catch (error) {
+    if (!(error instanceof FeedUnreachable)) throw error
+    const staged = await readStagedComponent(root, channel)
+    if (!staged) throw error
+    return { release: staged.release, fromCache: true }
+  }
+}
+
 function basePython(root) {
   // Use the packaged base interpreter, outside both replaceable virtualenvs.
   const managed = checkedPath(root, 'apps/zhizaoyunAIOS/runtime/cache/python')
@@ -178,19 +202,24 @@ function invokeTransaction(root,args) {
 async function main() {
   const [op='check', channel='stable', dir] = process.argv.slice(2)
   if (op === 'expected-version') { console.log(readInstalledRuntime(rootDir).version); return }
-  if (!['check','download','apply-cached','recover'].includes(op)) throw Error('Unknown runtime update operation')
+  if (!['check','download','scheduled-download','apply-cached','recover'].includes(op)) throw Error('Unknown runtime update operation')
   if ((op==='recover' || op==='apply-cached') && (process.platform !== 'win32' || process.arch !== 'x64' || !process.env.AIOS_RUNTIME_UPDATE_MUTEX)) {
     throw Error('Start Windows updates using runtime-update.ps1')
   }
   if (op === 'recover') { invokeTransaction(rootDir,['recover',rootDir]); return }
   const cached = op==='apply-cached' ? await readStagedComponent(rootDir,channel) : null
   if (op==='apply-cached' && !cached) { console.log(JSON.stringify({available:false})); return }
-  const release = cached?.release ?? await discover(rootDir,{ channel, bundleDirectory:dir })
+  const scheduled = op === 'scheduled-download' ? await scheduledRelease(rootDir, channel) : null
+  const release = cached?.release ?? scheduled?.release ?? await discover(rootDir,{ channel, bundleDirectory:dir })
   const {available,current,version,componentSequence,asset} = release
   const status = {available,current,version,componentSequence,channel,bytes:asset.size}
   if (!available && cached) rmSync(readyPath(rootDir,channel), {force:true})
   if (op === 'check' || !available) { console.log(JSON.stringify(status)); return }
-  if (op === 'download') { await stageComponent(rootDir,release); console.log(JSON.stringify(status)); return }
+  if (op === 'download' || scheduled) {
+    if (!scheduled?.fromCache) await stageComponent(rootDir,release)
+    console.log(JSON.stringify({...status, fromCache: scheduled?.fromCache ?? false}))
+    return
+  }
   const archive = cached.archive
   const receipt = {version,componentSequence,channel,sha256:asset.sha256,size:asset.size,
     manifest:release.raw.toString('base64'),signature:release.sig.toString('base64'),installedAt:new Date().toISOString()}

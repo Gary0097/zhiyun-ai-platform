@@ -88,7 +88,9 @@ jobs:
 
   scan:
     needs: build
-    runs-on: windows-2022
+    # This Windows 11 image ships with active Defender and Tamper Protection.
+    # Scan the exact x64 binary here; install and migration jobs run on x64.
+    runs-on: windows-11-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -97,15 +99,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: office-windows-internal-candidate
-          path: candidate
+          path: C:/AIOS-Defender-Input
       - name: Scan exact installer with updated Microsoft Defender
         shell: powershell
-        run: .\scripts\scan-windows-installer.ps1 -Artifacts candidate
+        run: |
+          .\scripts\test-defender-scan.ps1
+          .\scripts\scan-windows-installer.ps1 -Artifacts C:/AIOS-Defender-Input
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: windows-office-defender-scan
-          path: candidate/scan.json
+          path: C:/AIOS-Defender-Input/scan.json
           if-no-files-found: warn
           retention-days: 14
 
@@ -136,6 +140,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check Windows publisher trust and rejected Office installers
+        shell: powershell
+        run: .\scripts\updates\test-office-publisher.ps1
       - uses: actions/download-artifact@v4
         with:
           name: office-windows-internal-candidate

@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { mkdtempSync,mkdirSync,writeFileSync,rmSync,readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { acquire, discover, readInstalledRuntime, stageComponent, readStagedComponent } from './runtime-client.mjs'
+import { acquire, discover, readInstalledRuntime, stageComponent, readStagedComponent, scheduledRelease } from './runtime-client.mjs'
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(),'aios-component-'))
@@ -78,4 +78,23 @@ test('verified staging activates offline even after the removable feed is gone',
   assert.equal(staged.release.version,release.version)
   writeFileSync(archive,Buffer.alloc(f.asset.size))
   await assert.rejects(()=>readStagedComponent(f.root,'stable'),/digest mismatch/)
+})
+
+test('offline maintenance uses authenticated staging only when the channel pointer is unreachable', async t=>{
+  const f = fixture(t)
+  const offline = async () => { throw new TypeError('network unavailable') }
+  await assert.rejects(() => scheduledRelease(f.root, 'stable', offline), /unreachable/)
+  const release = await discover(f.root, {bundleDirectory:f.usb})
+  const archive = await stageComponent(f.root, release)
+  const saved = await scheduledRelease(f.root, 'stable', offline)
+  assert.equal(saved.fromCache, true)
+  assert.deepEqual(saved.release.asset, f.asset)
+  await assert.rejects(() => scheduledRelease(f.root, 'stable', async () => new Response('', {status:404})), /404/)
+  const partial = async url => {
+    if (url.startsWith('https://api.github.com/')) return new Response(JSON.stringify({tag_name:'aios-runtime-stable',body:'aios-runtime-sequence: 36'}))
+    throw Error('updated metadata unreachable')
+  }
+  await assert.rejects(() => scheduledRelease(f.root, 'stable', partial), /updated metadata unreachable/)
+  writeFileSync(archive,Buffer.alloc(f.asset.size))
+  await assert.rejects(() => scheduledRelease(f.root, 'stable', offline), /digest mismatch/)
 })

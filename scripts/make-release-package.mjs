@@ -96,6 +96,13 @@ if (process.platform === 'win32' && existsSync(officeLockPath)) {
   if (bundle.version !== officeLock.version || bundle.msi_sha256 !== officeLock.sha256) throw new Error('Prepared LibreOffice does not match the packaged ref')
   await verifyOfficePayload(source, bundle)
   cpSync(source, join(workDir, 'extras', 'libreoffice'), { recursive: true, filter: path => !path.toLowerCase().endsWith('.msi') })
+  if (wheelBuild) {
+    execFileSync(process.env.AIOS_BUILD_PYTHON || 'python', [
+      join(workDir, 'scripts', 'prepare-office-samples.py'), '--output', workDir,
+      '--font', join(workDir, 'extras/libreoffice/share/fonts/truetype/NotoSansSC.ttf'),
+      '--wheels', join(root, 'apps/zhizaoyunAIOS/runtime/cache/wheels'),
+    ], { stdio: 'inherit' })
+  }
   const wrapperSource = join(workDir, 'scripts', 'exe-installer', 'office-wrapper.cs')
   if (existsSync(wrapperSource)) {
   const officeWrapper = join(workDir, 'extras', 'office', 'soffice.exe')
@@ -288,7 +295,7 @@ if (offline) {
     '',
     '要求：Windows 10/11 x64。已内置 Python、Node、LibreOffice 与办公依赖，无需手工补装。',
     '办公依赖只在安装或主动修复时配置；日常启动不下载。停止服务后可运行 setup-ai-os.ps1 -RepairOffice 离线修复办公库。',
-    '本包不包含模型权重或 API 密钥；模型服务请按现有供应商配置。',
+    '中文 OCR 权重随办公包安装。AI 对话与成稿请连接现有模型服务，完全断网时使用厂内推理服务。',
     '',
   ].join('\r\n')
   writeFileSync(join(workDir, 'USB-INSTALL.md'), '\uFEFF' + guide, 'utf8')

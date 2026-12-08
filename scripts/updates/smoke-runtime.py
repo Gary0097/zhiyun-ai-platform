@@ -36,6 +36,7 @@ def run(bundle):
               "qwenpaw[hub]==" + manifest["componentVersion"], "-r", ROOT / "skills/office/requirements-office-windows.lock.txt")
         check(python, "-m", "pip", "check")
         check(venv / "Scripts/qwenpaw.exe", "hub", "--help")
+        check(python, "-I", ROOT / "scripts/test-runtime-policy-migration.py")
         check(python, ROOT / "scripts/test-offline-documents.py")
         env["SOFFICE"] = str(ROOT / "extras/libreoffice/program/soffice.com")
         output = work / "office-smoke"

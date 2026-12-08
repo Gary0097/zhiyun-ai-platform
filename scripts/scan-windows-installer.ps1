@@ -1,19 +1,49 @@
-# Runs on a disposable Windows Server VM, before any test executes the candidate.
+# Run in a dedicated Windows runner before the candidate is executed.
 [CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$Artifacts)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'qa/defender-scan-result.ps1')
 $path = (Resolve-Path -LiteralPath $Artifacts).Path
-$files = @(Get-ChildItem -LiteralPath $path -File -Filter '*-setup.exe')
-if ($files.Count -ne 1) { throw 'Expected one final installer.' }
-$exe = $files[0]
-$hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-if ((Get-Content -LiteralPath ($exe.FullName + '.sha256') -Raw).Trim() -cne ($hash + '  ' + $exe.Name)) { throw 'Candidate digest mismatch.' }
-$report = [ordered]@{ name=$exe.Name; sha256=$hash; result='incomplete' }
+$begin = Get-Date
+$report = [ordered]@{
+    result='incomplete'; startedUtc=$begin.ToUniversalTime().ToString('o')
+    name=$null; expectedSha256=$null; sha256=$null; postScanSha256=$null
+    scanExitCode=$null; exclusionCheckExitCode=$null; errors=@(); detections=@(); detectionEvents=@()
+}
+$exePath = $null
+$log = 'Microsoft-Windows-Windows Defender/Operational'
 try {
-    $feature = Get-WindowsFeature -Name Windows-Defender
-    if (-not $feature.Installed) {
-        $installation = Install-WindowsFeature -Name Windows-Defender
-        if (-not $installation.Success -or $installation.RestartNeeded -eq 'Yes') { throw 'Defender installation requires a preconfigured runner or a reboot.' }
+    # The sidecar survives if real-time protection removes the candidate on arrival.
+    $digests = @(Get-ChildItem -LiteralPath $path -File -Filter '*-setup.exe.sha256')
+    if ($digests.Count -ne 1) { throw 'Expected exactly one installer digest.' }
+    $report.name = $digests[0].BaseName
+    $exePath = Join-Path $path $report.name
+    $expected = (Get-Content -LiteralPath $digests[0].FullName -Raw).Trim()
+    if ($expected -cnotmatch ('^([0-9a-f]{64})  ' + [regex]::Escape($report.name) + '$')) {
+        throw 'Invalid candidate digest file.'
+    }
+    $report.expectedSha256 = $Matches[1]
+    $files = @(Get-ChildItem -LiteralPath $path -File -Filter '*-setup.exe')
+    if ($files.Count -ne 1) { throw 'Expected exactly one final installer.' }
+    $exe = $files[0]
+    if ($exe.Name -cne $report.name) { throw 'Candidate name differs from digest.' }
+    $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $report.sha256 = $hash
+    $report['size'] = $exe.Length
+    if ($hash -cne $report.expectedSha256) {
+        throw 'Candidate digest mismatch.'
+    }
+
+    # Install the official Windows Server feature when needed. The scan runner
+    # may also be a Windows client where ServerManager is not installed.
+    if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
+        $feature = Get-WindowsFeature -Name Windows-Defender
+        if (-not $feature.Installed) {
+            $installation = Install-WindowsFeature -Name Windows-Defender
+            if (-not $installation.Success -or $installation.RestartNeeded -eq 'Yes') {
+                throw 'Defender installation requires a preconfigured runner or a reboot.'
+            }
+        }
     }
     $service = Get-Service WinDefend
     if ($service.Status -ne 'Running') {
@@ -21,27 +51,78 @@ try {
         Start-Service -Name WinDefend
     }
     $status = Get-MpComputerStatus
-    if (-not $status.AntivirusEnabled) { throw 'Microsoft Defender Antivirus is unavailable.' }
+    if (-not $status.AntivirusEnabled -or -not $status.RealTimeProtectionEnabled) {
+        throw 'An active Microsoft Defender Antivirus runner with real-time protection is required.'
+    }
+    if ((Get-MpPreference).DisableArchiveScanning) { throw 'Archive scanning must be enabled.' }
+
     try { Update-MpSignature -UpdateSource MMPC }
     catch {
         Write-Warning 'The Microsoft security intelligence feed was unavailable. Trying Microsoft Update.'
         Update-MpSignature -UpdateSource MicrosoftUpdateServer
     }
     $status = Get-MpComputerStatus
-    if (-not $status.AntivirusSignatureVersion -or $status.DefenderSignaturesOutOfDate) { throw 'Defender definition check failed.' }
+    if (-not $status.AntivirusSignatureVersion -or $status.DefenderSignaturesOutOfDate) {
+        throw 'Defender definition check failed.'
+    }
     $report['signatureVersion'] = $status.AntivirusSignatureVersion
     $report['signatureLastUpdated'] = $status.AntivirusSignatureLastUpdated.ToUniversalTime().ToString('o')
     $report['engineVersion'] = $status.AMEngineVersion
     $mp = Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     $scanner = if ($mp) { $mp.FullName } else { Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe' }
-    # A custom scan without remediation reports detections without consuming the candidate.
-    # In this mode MpCmdRun reports details on stdout and sets a nonzero status on detection.
-    & $scanner -Scan -ScanType 3 -File $exe.FullName -DisableRemediation
-    $report['scanExitCode'] = $LASTEXITCODE
-    if ($report.scanExitCode -ne 0) { throw "Defender failed or detected a threat (exit $($report.scanExitCode))." }
-    $report['result'] = 'clean'
-    Write-Output "PASS Microsoft Defender scan for $hash"
-} finally {
-    $report | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $path 'scan.json')
+    $report['scanner'] = $scanner
+    # Microsoft's documented CheckExclusion results: 0 = excluded, 1 = not
+    # excluded. Never remove exclusions or suppress remediation for this check.
+    & $scanner -CheckExclusion -Path $exe.FullName
+    $report['exclusionCheckExitCode'] = $LASTEXITCODE
+    if ($report.exclusionCheckExitCode -ne 1) { throw 'Could not verify that the installer path is scanned.' }
+
+    if (-not (Get-WinEvent -ListLog $log).IsEnabled) { throw 'Defender Operational log is disabled.' }
+    $scanStart = Get-Date
+    $report['scanStartUtc'] = $scanStart.ToUniversalTime().ToString('o')
+    & $scanner -Scan -ScanType 3 -File $exe.FullName
+    $report.scanExitCode = $LASTEXITCODE
+
+} catch {
+    $report.errors += $_.Exception.Message
 }
+
+try {
+    # Defender may report exit 0 after successful remediation. Include target
+    # detections on download as well as every new detection on this dedicated VM.
+    $report.detections = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object {
+        $resources = [string]::Join(' ', [string[]]$_.Resources)
+        $_.InitialDetectionTime -ge $begin -or ($report.name -and $resources.IndexOf($report.name, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+    } | ForEach-Object {
+        [ordered]@{id=[string]$_.DetectionID; threat=[string]$_.ThreatID; actionSuccess=$_.ActionSuccess; resources=@($_.Resources)}
+    })
+} catch {
+    $report.errors += "Detection history unavailable. $($_.Exception.Message)"
+}
+try {
+    $report.detectionEvents = @(Get-WinEvent -FilterHashtable @{
+        LogName=$log; Id=@(1006,1007,1008,1009,1116,1117,1118,1119); StartTime=$begin
+    } -ErrorAction Stop | ForEach-Object {
+        [ordered]@{eventId=$_.Id; recordId=$_.RecordId; timeUtc=$_.TimeCreated.ToUniversalTime().ToString('o'); detail=$_.Message}
+    })
+} catch {
+    if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound,*') {
+        $report.errors += "Operational log unavailable. $($_.Exception.Message)"
+    }
+}
+try {
+    if ($exePath -and (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+        $report.postScanSha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+} catch {
+    $report.errors += "Cannot verify final candidate hash. $($_.Exception.Message)"
+}
+
+$report.result = Get-DefenderScanResult $report
+$report['finishedUtc'] = (Get-Date).ToUniversalTime().ToString('o')
+$report | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $path 'scan.json')
+if ($report.result -ne 'clean') {
+    throw "Defender qualification failed ($($report.result)). See scan.json. $($report.errors -join ' ')"
+}
+Write-Output "PASS Microsoft Defender scan for $($report.sha256)"

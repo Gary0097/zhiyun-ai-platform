@@ -22,6 +22,7 @@ SOURCE = ROOT / "apps/zhizaoyunAIOS/document_tools/aios_documents.py"
 parser = argparse.ArgumentParser()
 parser.add_argument("--installed", action="store_true")
 parser.add_argument("--cjk-font", type=Path, help="Font from the final installation for the Chinese receipt test")
+parser.add_argument("--samples-root", type=Path, help="Existing staged payload when testing outside the installer")
 OPTIONS = parser.parse_args()
 
 if OPTIONS.installed:
@@ -127,6 +128,10 @@ class OfflineDocuments(unittest.TestCase):
         image = Image.new("RGB", (920, 155), "white")
         draw = ImageDraw.Draw(image)
         face = ImageFont.truetype(str(font), size=44)
+        try:
+            face.set_variation_by_name("Regular")
+        except (OSError, ValueError):
+            pass
         draw.text((20, 5), "物料编码 00752", fill="black", font=face)
         draw.text((20, 76), "合计 85.00", fill="black", font=face)
         image.save(path)
@@ -180,6 +185,43 @@ class OfflineDocuments(unittest.TestCase):
         self.assertEqual(values[2][:2], ("00752", "125"))
         self.assertEqual(values[3][:2], ("00861", "310"))
         workbook.close()
+
+    def test_offline_pack_sample_and_template(self):
+        if OPTIONS.samples_root:
+            root = OPTIONS.samples_root
+        elif OPTIONS.installed and OPTIONS.cjk_font:
+            root = ROOT
+        else:
+            root = self.root
+            font = OPTIONS.cjk_font or Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
+            subprocess.run([sys.executable, "-I", str(ROOT / "scripts/prepare-office-samples.py"),
+                            "--output", str(root), "--font", str(font)], check=True)
+        pack = root / "skills/office"
+        manifest = json.loads((pack / "office-samples.json").read_text(encoding="utf-8"))
+        receipt = "office-ocr/assets/training-delivery.png"
+        template = "office-excel/assets/delivery-reconciliation.xlsx"
+        self.assertEqual(set(manifest["files"]), {receipt, template})
+        pool = root / "apps/zhizaoyunAIOS/workspace/skill_pool"
+        for name, expected in manifest["files"].items():
+            self.assertEqual(hashlib.sha256((pack / name).read_bytes()).hexdigest(), expected)
+            if root == ROOT and OPTIONS.installed:
+                self.assertEqual(hashlib.sha256((pool / name).read_bytes()).hexdigest(), expected)
+        report = docs.extract(pack / receipt)["pages"][0]
+        rows = report["tables"][0]["rows"]
+        self.assertEqual(rows[1:], [["00752", "10", "8.50", "85.00"], ["00861", "20", "4.25", "85.00"]])
+        self.assertTrue(any("170.00" in line["text"] for line in report["blocks"]))
+        for cached in (False, True):
+            book = load_workbook(pack / template, read_only=True, data_only=cached)
+            try:
+                ws = book["送货对账"]
+                self.assertEqual(ws["B7"].value, "00752")
+                self.assertEqual(ws["B8"].value, "00861")
+                for n in (7, 8):
+                    expected = round(ws[f"C{n}"].value * ws[f"D{n}"].value, 2)
+                    self.assertEqual(ws[f"E{n}"].value, expected if cached else f"=ROUND(C{n}*D{n},2)")
+                self.assertEqual(ws["E9"].value, 170 if cached else "=SUM(E7:E8)")
+            finally:
+                book.close()
 
     def test_images_and_multiple_frames(self):
         first, second = image_with("CODE 12345"), image_with("CODE 67890")

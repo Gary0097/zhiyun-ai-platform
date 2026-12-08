@@ -43,7 +43,11 @@ try {
     $app = Join-Path $InstallRoot 'apps\zhizaoyunAIOS'
     $runtime = Join-Path $app 'runtime'
     $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
-    if ($profiles.Count -eq 0 -or @($profiles | Where-Object { -not $_.Enabled }).Count) { throw 'Windows Firewall profiles are not active.' }
+    if (@($profiles | Where-Object { $_.Enabled -ne 'True' }).Count) {
+        Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
+        $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
+    }
+    if ($profiles.Count -eq 0 -or @($profiles | Where-Object { $_.Enabled -ne 'True' }).Count) { throw 'Windows Firewall profiles are not active.' }
     function Block-ProgramEgress([string]$program) {
         $null = New-NetFirewallRule -DisplayName ('AIOS offline ' + $program) -Group $firewallGroup -Program $program -RemoteAddress $remote -Action Block -Direction Outbound -Profile Any
     }
@@ -99,6 +103,8 @@ with zipfile.ZipFile(sys.argv[1]) as package:
     & $python -I (Join-Path $InstallRoot 'scripts\test-office-capabilities.py') --output (Join-Path $env:RUNNER_TEMP 'samples-office')
     if ($LASTEXITCODE) { throw 'Offline Office file generation or formula recalculation failed.' }
     Write-Output 'PASS installed Office tools and formula recalculation.'
+    & $python -I (Join-Path $InstallRoot 'scripts\test-runtime-policy-migration.py')
+    if ($LASTEXITCODE) { throw 'Office COM policy or legacy harness preservation failed.' }
     & $python -I (Join-Path $InstallRoot 'scripts\test-offline-documents.py') --installed --cjk-font (Join-Path $InstallRoot 'extras\libreoffice\share\fonts\truetype\NotoSansSC.ttf')
     if ($LASTEXITCODE) { throw 'Installed local OCR or document conversion failed.' }
 

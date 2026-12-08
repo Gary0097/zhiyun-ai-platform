@@ -43,6 +43,24 @@ $authProbe = Join-Path $PSScriptRoot 'acceptance\probe-auth.py'
 if ($LASTEXITCODE) { throw 'Unable to register synthetic baseline account.' }
 . (Join-Path $PSScriptRoot 'updates\recovery.ps1')
 Stop-UpdateServices $target
+$workspace = Join-Path $app 'workspace'
+$configPath = Join-Path $workspace 'config.json'
+$config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+if (-not $config.PSObject.Properties['plugins']) {
+    $config | Add-Member -NotePropertyName 'plugins' -NotePropertyValue ([pscustomobject]@{})
+}
+foreach ($backend in 'codex','qoder') {
+    $id = 'synthetic-' + $backend
+    $dir = Join-Path $workspace ('workspaces\' + $id)
+    $null = New-Item -ItemType Directory -Path $dir -ErrorAction Stop
+    $agent = @{ id=$id; name=$id; workspace_dir=$dir; backend=$backend; backend_config=@{ fixture='preserve' } }
+    [IO.File]::WriteAllText((Join-Path $dir 'agent.json'), ($agent | ConvertTo-Json -Depth 8), $utf8)
+    # Disabled agent instances preserve the original backend without starting either CLI.
+    $config.agents.profiles | Add-Member -NotePropertyName $id -NotePropertyValue @{ id=$id; workspace_dir=$dir; enabled=$false }
+    $config.plugins | Add-Member -NotePropertyName ('qwenpaw-harness-' + $backend) -NotePropertyValue @{ enabled=($backend -eq 'codex') }
+}
+[IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 100), $utf8)
 $sentinel = Join-Path $app 'workspace\synthetic-upgrade-preserve.txt'
 $customSkill = Join-Path $app 'workspace\workspaces\default\skills\office-word\SKILL.md'
 if (-not (Test-Path -LiteralPath $customSkill)) { throw 'Missing baseline Word skill' }
@@ -53,9 +71,21 @@ foreach ($file in @($customSkill, $sentinel, (Join-Path $target 'hub.yaml'), (Jo
     $hashes[$file] = (Get-FileHash -LiteralPath $file).Hash
 }
 Invoke-Setup $exe
+$updated = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+foreach ($backend in 'codex','qoder') {
+    $id = 'synthetic-' + $backend
+    $profile = $updated.agents.profiles.PSObject.Properties[$id].Value
+    $dir = Join-Path $workspace ('workspaces\' + $id)
+    $settings = $updated.plugins.PSObject.Properties['qwenpaw-harness-' + $backend].Value
+    $agent = Get-Content -LiteralPath (Join-Path $dir 'agent.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($profile.workspace_dir -ne $dir -or $profile.enabled -ne $false -or $agent.backend -ne $backend -or
+        $agent.backend_config.fixture -ne 'preserve' -or $settings.enabled -ne ($backend -eq 'codex')) {
+        throw "Legacy $backend agent configuration changed during upgrade."
+    }
+}
 foreach ($file in $hashes.Keys) {
     if ((Get-FileHash -LiteralPath $file).Hash -ne $hashes[$file]) { throw "Lost existing file during upgrade: $file" }
 }
 & $python -I $authProbe --url http://127.0.0.1:8088 --state $state
 if ($LASTEXITCODE) { throw 'Original account login failed after upgrade.' }
-Write-Output 'PASS existing 1.6.1 account, workspace, custom Word skill and Hub config retained after full EXE upgrade.'
+Write-Output 'PASS existing 1.6.1 account, workspace, custom Word skill, Codex/Qoder settings and Hub config retained after full EXE upgrade.'

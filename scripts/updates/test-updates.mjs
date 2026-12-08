@@ -161,7 +161,7 @@ test('office full installer checks exact office tag, signed edition, architectur
   const repo = 'org/repo'
   const tag = 'aios-office-v1.9.0'
   const base = `https://github.com/${repo}/releases/download/${tag}/`
-  const installer = {...asset, name:'zhiyun-ai-os-v1.9.0-setup.exe', arch:'x64'}
+  const installer = {...asset, name:'zhiyun-ai-os-v1.9.0-setup.exe', arch:'x64', publisherCertSha256:'f'.repeat(64)}
   const signed = {schema:2, product:'zhiyun-ai-os', edition:'office', channel:'stable',
     version:'1.9.0', commit:'b'.repeat(40), assets:[installer]}
   const check = (value, arch = 'x64', good = true) => {
@@ -177,6 +177,10 @@ test('office full installer checks exact office tag, signed edition, architectur
       })
   }
   assert.equal((await check(signed)).assetUrl, base + installer.name)
+  assert.equal((await check(signed)).publisherCertSha256, installer.publisherCertSha256)
+  for (const value of [undefined, '', '0'.repeat(40), 'Q'.repeat(64)]) {
+    await assert.rejects(check({...signed, assets:[{...installer, publisherCertSha256:value}]}), /证书摘要/)
+  }
   assert.equal((await check(signed, 'arm64')).available, false)
   await assert.rejects(check({...signed, edition:'standard'}))
   await assert.rejects(check({...signed, version:'1.8.3'}))

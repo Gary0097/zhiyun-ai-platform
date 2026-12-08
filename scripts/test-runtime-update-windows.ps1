@@ -36,10 +36,14 @@ try {
   $receipt=[IO.File]::ReadAllText($active)
   $installed=$receipt | ConvertFrom-Json
   if ($installed.componentSequence -ne 100) { throw 'Component activation receipt mismatch.' }
+  & $power -NoProfile -ExecutionPolicy Bypass -File $update -DownloadOnly -BundleDirectory $broken
+  if ($LASTEXITCODE) { throw 'Unable to stage the signed broken component.' }
+  [IO.Directory]::Move($broken,($broken + '-disconnected'))
   $oldPreference=$ErrorActionPreference
   $ErrorActionPreference='Continue'
   try {
-    & $power -NoProfile -ExecutionPolicy Bypass -File $update -BundleDirectory $broken
+    # The parent acceptance blocks all external network for bundled node.exe.
+    & $power -NoProfile -ExecutionPolicy Bypass -File $update -Scheduled -WindowStartHour (Get-Date).Hour
     $failed=$LASTEXITCODE
   } finally { $ErrorActionPreference=$oldPreference }
   if ($failed -eq 0 -or (Test-Path -LiteralPath (Join-Path $runtime 'runtime-update.pending.json'))) {
@@ -53,7 +57,7 @@ try {
   }
   $transactions=@(Get-ChildItem -Directory -LiteralPath (Join-Path $root '.aios-updates\runtime-private'))
   if ($transactions.Count -lt 2) { throw 'Installation and failure transactions must both exist.' }
-  Write-Output 'PASS signed predownload, disconnected activation, failure rollback, both virtualenvs and user workspace.'
+  Write-Output 'PASS signed predownload, disconnected activation, offline scheduled rollback, both virtualenvs and user workspace.'
 } finally {
   [IO.File]::WriteAllBytes($conf,$original)
   # Only in this disposable acceptance install; clear receipts signed with the

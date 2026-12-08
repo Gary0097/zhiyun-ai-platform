@@ -16,6 +16,8 @@ python -I -m aios_documents "入库单.pdf" "入库单_识别.json"
 python -I -m aios_documents "扫描单.tiff" "扫描单_识别.xlsx"
 ```
 
+Windows 离线包的本技能目录下有中文培训样件 `assets/training-delivery.png`，单号 DEMO-001。可以将样件复制到工作区练习识别。
+
 Windows 单机和 Hub 均使用该入口。如果提示缺模块，检查所用解释器是否属于当前实例，仍缺失时使用原安装介质的修复入口。
 
 - 原生文字 PDF 直接抽取文字。扫描页渲染后逐页识别。混合页提取原生文字，对图片区域补识别。图片可以是 PNG、JPEG、BMP、WebP 或多帧 TIFF。

@@ -132,11 +132,12 @@ try {
     }
     return
   }
-  $status = Invoke-RuntimeClient 'download' | ConvertFrom-Json
+  $downloadAction = if ($Scheduled) { 'scheduled-download' } else { 'download' }
+  $status = Invoke-RuntimeClient $downloadAction | ConvertFrom-Json
   if ($DownloadOnly -or -not $status.available) { $status | ConvertTo-Json; return }
   $windowOpen = (((Get-Date).Hour - $WindowStartHour + 24) % 24) -lt 2
   if (($Scheduled -and -not $windowOpen) -or (Test-RuntimeBusy)) {
-    Write-Output 'Runtime component cached. Installation is deferred until both services are stopped in the maintenance window.'
+    Write-Output 'Runtime component cached. Installation will run at the next safe service start or maintenance window after both services stop.'
     return
   }
   Invoke-RuntimeClient 'apply-cached'
