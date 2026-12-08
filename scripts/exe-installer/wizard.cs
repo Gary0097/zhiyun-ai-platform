@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
@@ -145,10 +145,17 @@ class WizardForm : Form, IExtractProgress
             if (code != 0) throw new Exception("运行环境配置失败（" + code + "）。可以重试，详细原因已保存在安装日志。");
             if (!Installer.HasNodeAvailable(target)) throw new Exception("Node.js 20+ 运行环境不可用，请重新下载完整安装包。");
             Ui(delegate { status.Text = "03 / 03    正在完成应用设置"; });
-            if (!Installer.RegisterIntegration(target, createDesktop)) throw new Exception("系统快捷方式或卸载项创建失败，请检查目录权限后重试。");
+            Installer.RegisterIntegration(target, createDesktop);
             succeeded = true;
             Ui(delegate { Complete(null); });
-        } catch (Exception ex) { Ui(delegate { Complete(ex.Message); }); }
+        } catch (Exception ex) {
+            if (log != null) {
+                try { File.AppendAllText(log, Environment.NewLine + ex.ToString() + Environment.NewLine); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            Ui(delegate { Complete(ex.Message); });
+        }
     }
     void Complete(string error)
     {

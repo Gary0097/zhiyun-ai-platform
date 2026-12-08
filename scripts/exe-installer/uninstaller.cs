@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -93,11 +93,13 @@ class Uninstaller
         }
         Type shellType = Type.GetTypeFromProgID("WScript.Shell");
         object shell = Activator.CreateInstance(shellType);
-        foreach (string dir in new[] { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Start Menu", "Programs") }) {
+        foreach (var folder in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.Programs }) {
+            string dir = Installer.ShortcutDirectory(folder, false);
+            if (dir == null) continue;
             string link = Path.Combine(dir, "智造云 AI-OS.lnk");
             if (!File.Exists(link)) continue;
             object shortcut = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { link });
-            string target = (string)shellType.InvokeMember("TargetPath", BindingFlags.GetProperty, null, shortcut, null);
+            string target = (string)shortcut.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, shortcut, null);
             if (target.StartsWith(Path.GetFullPath(root).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) File.Delete(link);
         }
         Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(RegistryPath, false);

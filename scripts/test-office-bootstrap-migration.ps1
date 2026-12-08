@@ -21,7 +21,14 @@ function Invoke-Setup([string]$program) {
     if (-not $proc.WaitForExit(3600000) -or $proc.ExitCode -ne 0) {
         foreach ($name in 'install-log.txt','install-runtime.log') {
             $log = Join-Path $target $name
-            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 60 }
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Encoding UTF8 -Tail 60 }
+        }
+        if ($program -eq $baseline -and $proc.HasExited -and $env:GITHUB_ACTIONS -eq 'true') {
+            try {
+                & (Join-Path $PSScriptRoot 'acceptance\trace-legacy-integration.ps1') -Installer $program -InstallRoot $target
+            } catch {
+                Write-Warning ('Legacy integration diagnosis: ' + $_.Exception.Message)
+            }
         }
         throw "Migration installation failed: $program"
     }
@@ -35,7 +42,10 @@ $env:ALL_PROXY=$env:HTTP_PROXY
 $env:NO_PROXY='127.0.0.1,localhost,::1'
 $env:PYTHONUTF8='1'
 $env:Path="$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\system32\WindowsPowerShell\v1.0"
+. (Join-Path $PSScriptRoot 'acceptance\windows-shell-integration.ps1')
+Initialize-AiosTestShellFolders -PrepareLegacy
 Invoke-Setup $baseline
+Assert-AiosTestShellIntegration -InstallRoot $target -Legacy
 $app = Join-Path $target 'apps\zhizaoyunAIOS'
 $python = Join-Path $app 'runtime\zhizaoyunAIOS\venv\Scripts\python.exe'
 $authProbe = Join-Path $PSScriptRoot 'acceptance\probe-auth.py'
@@ -71,6 +81,7 @@ foreach ($file in @($customSkill, $sentinel, (Join-Path $target 'hub.yaml'), (Jo
     $hashes[$file] = (Get-FileHash -LiteralPath $file).Hash
 }
 Invoke-Setup $exe
+Assert-AiosTestShellIntegration -InstallRoot $target
 $updated = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
 foreach ($backend in 'codex','qoder') {
     $id = 'synthetic-' + $backend

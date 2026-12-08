@@ -1,4 +1,4 @@
-// 灵泽万川智造云 AI-OS — 自解压安装向导
+﻿// 灵泽万川智造云 AI-OS — 自解压安装向导
 // 编译为 stub.exe 后，把离线 zip 以 8 字节标记拼接在其尾部：
 //   copy /b stub.exe + payload.bin（payload.bin = 标记 + zip）
 // 运行流程：向导（欢迎 → 选择目录 → 解压/装运行时分阶段进度 → 完成）。
@@ -69,8 +69,24 @@ class Installer
 
     // ── 系统集成：对齐官方 QwenPaw Desktop 的安装体验 ──────────────
     // 桌面/开始菜单快捷方式 + 控制面板卸载项 + 启动器与卸载脚本。
-    internal static bool RegisterIntegration(string targetDir, bool createDesktop = true)
+    internal static string ShortcutDirectory(Environment.SpecialFolder folder, bool create)
     {
+        var option = create ? Environment.SpecialFolderOption.Create : Environment.SpecialFolderOption.DoNotVerify;
+        string path = Environment.GetFolderPath(folder, option);
+        if (create && string.IsNullOrEmpty(path))
+            path = Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify);
+        if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path))
+        {
+            if (!create) return null;
+            throw new IOException("Windows 未提供当前用户的 " + folder + " 文件夹。");
+        }
+        if (create) Directory.CreateDirectory(path);
+        return path;
+    }
+
+    internal static void RegisterIntegration(string targetDir, bool createDesktop = true)
+    {
+        string operation = "写入启动脚本";
         try
         {
             // 桌面启动器 exe（离线包内嵌；缺失时快捷方式回退到 .cmd 入口）
@@ -89,38 +105,33 @@ class Installer
             File.WriteAllText(launcher, string.Join("\r\n", launcherLines) + "\r\n",
                 new System.Text.UTF8Encoding(false));
 
+            operation = "登记卸载文件清单";
             string uninstaller = Path.Combine(targetDir, "Uninstall.exe");
             if (!File.Exists(uninstaller)) throw new IOException("图形卸载程序缺失，请重新下载完整安装包。");
             RecordInstalledFiles(targetDir, new[] { "智造云AI-OS启动.cmd" });
 
-            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            operation = "创建 Windows 快捷方式组件";
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell", true);
             object shellObj = Activator.CreateInstance(shellType);
-            string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            string startMenuDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "Microsoft", "Windows", "Start Menu", "Programs");
-            // 品牌图标随包分发（branding/app.ico）；快捷方式与卸载面板均显式指向它，
-            // 避免目标 .cmd 显示成默认命令行图标
             string iconSource = Path.Combine(targetDir, "branding", "app.ico");
             string iconRef = File.Exists(iconSource) ? iconSource + ",0" : launcher;
-            foreach (string dir in new[] { desktopDir, startMenuDir })
+            foreach (var folder in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.DesktopDirectory })
             {
-                if (dir == desktopDir && !createDesktop) continue;
-                object sc = shellType.InvokeMember("CreateShortcut",
-                    System.Reflection.BindingFlags.InvokeMethod, null, shellObj,
-                    new object[] { Path.Combine(dir, "智造云 AI-OS.lnk") });
-                // IDispatch 后期绑定：属性用属性名 + SetProperty 直接设置
-                shellType.InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty, null, sc,
-                    new object[] { hasLauncher ? launcherExe : launcher });
-                shellType.InvokeMember("WorkingDirectory", System.Reflection.BindingFlags.SetProperty, null, sc,
-                    new object[] { targetDir });
-                shellType.InvokeMember("Description", System.Reflection.BindingFlags.SetProperty, null, sc,
-                    new object[] { "灵泽万川智造云 AI-OS" });
-                shellType.InvokeMember("IconLocation", System.Reflection.BindingFlags.SetProperty, null, sc,
-                    new object[] { iconRef });
-                shellType.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, sc, null);
+                if (folder == Environment.SpecialFolder.DesktopDirectory && !createDesktop) continue;
+                operation = "初始化当前用户的 " + folder + " 文件夹";
+                string link = Path.Combine(ShortcutDirectory(folder, true), "智造云 AI-OS.lnk");
+                operation = "写入快捷方式 " + link;
+                object sc = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shellObj, new object[] { link });
+                Type shortcutType = sc.GetType();
+                shortcutType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { hasLauncher ? launcherExe : launcher });
+                shortcutType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { targetDir });
+                shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "灵泽万川智造云 AI-OS" });
+                shortcutType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { iconRef });
+                shortcutType.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+                if (!File.Exists(link)) throw new IOException("Windows 未创建快捷方式。");
             }
 
+            operation = "登记当前用户的卸载项";
             using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
                 @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ZhizaoyunAIOS"))
             {
@@ -135,10 +146,9 @@ class Installer
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine("integration failed: " + ex.Message);
-            return false;
+            var cause = ex.GetBaseException();
+            throw new IOException("系统集成失败（" + operation + "）： " + cause.Message + " [0x" + cause.HResult.ToString("X8") + "]", ex);
         }
-        return true;
     }
 
     // Node 可用性：离线包可能未内嵌 node.exe（打包仅告警），此时要求系统 PATH
@@ -284,7 +294,7 @@ class Installer
                 int code = RunRuntimeSetup(targetDir, Path.Combine(targetDir, "install-runtime.log"));
                 if (code != 0) throw new IOException("运行环境配置失败：" + code);
                 if (!HasNodeAvailable(targetDir)) throw new IOException("Node.js 20+ 不可用。");
-                if (!RegisterIntegration(targetDir)) throw new IOException("系统集成失败。");
+                RegisterIntegration(targetDir);
                 string launcher = Path.Combine(targetDir, "智造云AI-OS.exe");
                 if (!File.Exists(launcher)) throw new IOException("桌面启动器缺失。");
                 log.WriteLine("Starting application; waiting for service readiness");

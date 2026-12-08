@@ -71,16 +71,19 @@ with zipfile.ZipFile(sys.argv[1]) as package:
     if ($LASTEXITCODE -or $pythonHomes.Count -eq 0) { throw 'Missing managed Python in installer.' }
     foreach ($relative in $pythonHomes) { Block-ProgramEgress (Join-Path $InstallRoot $relative) }
     Write-Output 'PASS per-program non-loopback egress blocks for installer, Node, uv, Python, QwenPaw and LibreOffice. Runner management remains online.'
+    . (Join-Path $PSScriptRoot 'acceptance\windows-shell-integration.ps1')
+    Initialize-AiosTestShellFolders
     $process = Start-Process -FilePath $exe -ArgumentList ('--dir "' + $InstallRoot + '"') -PassThru
     if (-not $process.WaitForExit(3600000)) { throw 'Final EXE timed out during offline installation.' }
     if ($process.ExitCode -ne 0) {
         foreach ($name in 'install-log.txt','install-runtime.log') {
             $log = Join-Path $InstallRoot $name
-            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 80 }
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Encoding UTF8 -Tail 80 }
         }
         throw "Final EXE failed with exit code $($process.ExitCode)"
     }
 
+    Assert-AiosTestShellIntegration -InstallRoot $InstallRoot
     Write-Output 'PASS final Windows EXE installed locally.'
     $python = Join-Path $app 'runtime\zhizaoyunAIOS\venv\Scripts\python.exe'
     $hubPython = Join-Path $app 'runtime\qwenpaw-hub\venv\Scripts\python.exe'
