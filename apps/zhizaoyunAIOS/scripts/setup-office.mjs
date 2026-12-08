@@ -28,6 +28,17 @@ export async function verifyOfficePayload (root, manifest) {
   }
 }
 
+export function documentToolFingerprint (appRoot, python) {
+  const source = join(appRoot, 'document_tools', 'aios_documents.py')
+  const installed = join(dirname(dirname(python)), 'Lib', 'site-packages', 'aios_documents.py')
+  return createHash('sha256').update(readFileSync(source)).update(readFileSync(installed)).digest('hex')
+}
+
+export function installDocumentTool (appRoot, python) {
+  const result = spawnSync(python, ['-I', join(appRoot, 'document_tools', 'install.py')], { encoding: 'utf8', timeout: 30000 })
+  if (result.status !== 0) throw new Error('Offline document CLI installation failed: ' + (result.stderr || result.error?.message || '').slice(0, 300))
+}
+
 function installationKey (repoRoot) {
   const appRoot = join(repoRoot, 'apps', 'zhizaoyunAIOS')
   const { python } = resolveVenvPython(appRoot)
@@ -36,7 +47,7 @@ function installationKey (repoRoot) {
   const binary = statSync(office.command)
   const manifest = statSync(office.manifest)
   return createHash('sha256').update(JSON.stringify({
-    requirements: hash, environment: environmentFingerprint(python),
+    documentTool: documentToolFingerprint(appRoot, python), requirements: hash, environment: environmentFingerprint(python),
     officeLock: readFileSync(join(appRoot, 'office-windows.lock.json'), 'utf8'),
     manifest: { size: manifest.size, mtime: manifest.mtimeMs, ctime: manifest.ctimeMs },
     command: office.command, size: binary.size, mtime: binary.mtimeMs, ctime: binary.ctimeMs,
@@ -71,7 +82,8 @@ export async function setupOffice ({ repoRoot, offline = false, repair = false, 
   const dependencies = ensureOfficeDependencies({ appRoot, packRoot: join(repoRoot, 'skills', 'office'), offline, log, forceReinstall: repair })
   if (!['up-to-date', 'satisfied', 'installed'].includes(dependencies.status)) throw new Error('Office dependencies failed: ' + dependencies.status)
   const { runtimeRoot, python } = resolveVenvPython(appRoot)
-  const probe = spawnSync(python, ['-c', 'import docx,openpyxl,pptx,pdfplumber,pypdf,fpdf,pypdfium2,PIL,chardet,markdownify,pandas,rapidocr_onnxruntime; print("office-imports-ok")'], { encoding: 'utf8', timeout: 120000 })
+  installDocumentTool(appRoot, python)
+  const probe = spawnSync(python, ['-I', '-c', 'import aios_documents,docx,openpyxl,pptx,pdfplumber,pypdf,fpdf,pypdfium2,PIL,chardet,markdownify,pandas,rapidocr_onnxruntime; print("office-imports-ok")'], { encoding: 'utf8', timeout: 120000 })
   if (probe.status !== 0) throw new Error('Office import verification failed: ' + (probe.stderr || probe.error?.message || '').slice(0, 300))
   const profile = pathToFileURL(join(runtimeRoot, 'office-profile')).href
   const version = spawnSync(office.command, [`-env:UserInstallation=${profile}`, '--headless', '--version'], { encoding: 'utf8', timeout: 30000 })

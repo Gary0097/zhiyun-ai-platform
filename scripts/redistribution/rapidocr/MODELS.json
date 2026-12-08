@@ -1,0 +1,19 @@
+{
+  "distribution": "rapidocr-onnxruntime",
+  "version": "1.4.4",
+  "source": "https://pypi.org/project/rapidocr-onnxruntime/1.4.4/",
+  "wheelSha256": "971d7d5f223a7a808662229df1ef69893809d8457d834e6373d3854bc1782cbf",
+  "codeLicense": "Apache-2.0",
+  "modelLicense": "Apache-2.0",
+  "codeAttribution": "RapidOCR Authors",
+  "modelAttribution": "Baidu and/or the respective PaddleOCR rights holders. ONNX conversions distributed by RapidOCR.",
+  "licenseSource": "https://github.com/RapidAI/RapidOCR/blob/c4aa417d73cbf3f64fba9f03ab04f2416757624b/LICENSE",
+  "modelNoticeSource": "https://github.com/RapidAI/RapidOCR/blob/c4aa417d73cbf3f64fba9f03ab04f2416757624b/python/MODEL_LICENSES.md",
+  "modelRegistry": "https://github.com/RapidAI/RapidOCR/blob/c4aa417d73cbf3f64fba9f03ab04f2416757624b/python/rapidocr/default_models.yaml",
+  "configSha256": "bf94a1da4cba828e67b1d61e27cee14d9e7da27c9f272e04048a17e41ae97332",
+  "models": {
+    "ch_PP-OCRv4_det_infer.onnx": "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9",
+    "ch_PP-OCRv4_rec_infer.onnx": "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b",
+    "ch_ppocr_mobile_v2.0_cls_infer.onnx": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"
+  }
+}

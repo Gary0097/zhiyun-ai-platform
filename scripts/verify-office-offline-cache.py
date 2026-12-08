@@ -1,5 +1,6 @@
 """Prove the exact archive can install all pinned office packages offline."""
 import argparse
+import json
 from pathlib import Path, PurePosixPath
 import os
 import shutil
@@ -31,6 +32,8 @@ def verify(archive, scratch):
                     shutil.copyfileobj(source, output)
             requirements = target / 'office.txt'
             requirements.write_bytes(bundle.read(members[lock]))
+            runtime_lock = json.loads(bundle.read(members['apps/zhizaoyunAIOS/qwenpaw.lock.json']))
+
         uv = cache / 'bin/uv.exe'
         interpreters = sorted((cache / 'python').glob('*/python.exe'))
         if not uv.is_file() or not interpreters:
@@ -38,7 +41,16 @@ def verify(archive, scratch):
         environment = dict(os.environ, UV_OFFLINE='1', UV_CACHE_DIR=str(cache / 'uv'), UV_PYTHON_DOWNLOADS='never')
         venv = target / 'venv'
         subprocess.run([str(uv), 'venv', '--offline', '--python', str(interpreters[0]), str(venv)], env=environment, check=True)
-        subprocess.run([str(uv), 'pip', 'install', '--offline', '--link-mode', 'copy', '--python', str(venv / 'Scripts/python.exe'), '-r', str(requirements)], env=environment, check=True)
+        sources = []
+        needs = ['-r', str(requirements)]
+        if (cache / 'wheels').is_dir():
+            sources = ['--no-index', '--find-links', str(cache / 'wheels')]
+            needs.append('qwenpaw[hub]==' + runtime_lock['version'])
+        subprocess.run([str(uv), 'pip', 'install', '--offline', *sources, '--link-mode', 'copy',
+                        '--python', str(venv / 'Scripts/python.exe'), *needs], env=environment, check=True)
+        if sources:
+            subprocess.run([str(venv / 'Scripts/qwenpaw.exe'), 'hub', '--help'], env=environment, check=True)
+
         print('PASS exact packaged cache installs every locked office dependency offline', flush=True)
 
 

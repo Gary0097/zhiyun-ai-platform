@@ -59,6 +59,13 @@ const REPLACEMENTS = [
   {
     name: '文件预览 URL 编码修复（#/? 截断与 % 双重解码 404）',
     optional: false,
+    variants: [
+      {
+        from: 'filePreviewUrl:e=>{if(!e)return"";if(e.startsWith("http://")||e.startsWith("https://"))return e;const t=e.replace(/^\\/+/,""),',
+        to: 'filePreviewUrl:e=>{if(!e)return"";if(e.startsWith("http://")||e.startsWith("https://"))return e;const t=e.replace(/^\\/+/,"").replace(/%/g,"%2525").replace(/#/g,"%23").replace(/\\?/g,"%3F"),',
+        patched: 'const t=e.replace(/^\\/+/,"").replace(/%/g,"%2525")',
+      },
+    ],
     from: 'filePreviewUrl:e=>{if(!e)return"";if(e.startsWith("http://")||e.startsWith("https://"))return e;let t=e.replace(/^\\/+/,"");',
     to: 'filePreviewUrl:e=>{if(!e)return"";if(e.startsWith("http://")||e.startsWith("https://"))return e;let t=e.replace(/^\\/+/,"").replace(/%/g,"%2525").replace(/#/g,"%23").replace(/\\?/g,"%3F");',
     patched: 'let t=e.replace(/^\\/+/,"").replace(/%/g,"%2525")',
@@ -876,7 +883,7 @@ toc,
 '</aside>',
 '<main>',
 '<h1>智造云AIOS 帮助中心</h1>',
-'<p class="sub">智造云AIOS 2.2.2（灵泽万川 · 企业级智能体操作系统） · 离线内嵌文档</p>',
+'<p class="sub">智造云AIOS 办公版 1.8.0（灵泽万川 · 企业级智能体操作系统） · 离线内嵌文档</p>',
 '<div class="quick">',
 '<a href="#tutorial">快速上手</a>',
 '<a href="#demo">视频教程</a>',
@@ -885,7 +892,7 @@ toc,
 '</div>',
 '<section id="about">',
 '<h2>关于 智造云AIOS</h2>',
-'<p>智造云AIOS 2.2.2，由灵泽万川提供品牌、安装与维护体验，基于开源 QwenPaw 2.2.2 运行时构建。</p>',
+'<p>智造云AIOS 办公版 1.8.0，由灵泽万川提供品牌、安装与维护体验，首包基于 QwenPaw 2.3.0.post1 运行时构建。</p>',
 '<p>Windows 安装版可通过系统托盘的“检查软件更新”或安装目录的 update-ai-os.cmd 检查正式更新。更新前请保存工作；更新过程需要停服和备份。</p>',
 '<p>账号、工作区和模型配置保存在本机。应用与系统独立交付，模型服务由所配置的供应商提供。</p>',
 '</section>',
@@ -895,19 +902,19 @@ toc,
 '</section>',
 '<section id="changelog">',
 '<h2>更新日志</h2>',
-'<h3>智造云AIOS 2.2.2 更新公告</h3>',
-'<p><strong>智能体内核升级 2.2.1 → 2.2.2</strong>：升级至 2.2.2 运行时，包含上游稳定性修复与能力更新；升级前应备份工作区和凭据；新版运行环境须通过安装脚本准备，保留已有账号与数据目录。</p>',
+'<h3>智造云AIOS 办公版 1.8.0 更新公告</h3>',
+'<p><strong>首包内核 QwenPaw 2.3.0.post1</strong>：办公发行号与运行时版本独立。后续兼容内核由签名组件通道提供；升级前应备份工作区和凭据；新版运行环境须通过安装脚本准备，保留已有账号与数据目录。</p>',
 '<ul>',
-'<li><strong>2.2.2 上游更新</strong>：新增主题与字号设置、会话终端、统一模型发现与会话级模型选择；改进文件交付展示、历史消息恢复与控制台按需加载。具体新增能力尚未逐项实机验收。</li>',
+'<li><strong>Windows Office 自动化审批</strong>：命中特定内联 COM 操作时先请求审批，避免干扰使用中的 Word、Excel、PowerPoint 和 Outlook。</li>',
 '<li><strong>多用户模式（Hub）</strong>：上游新增组织模型网关、成员用量预算和邀请注册。独立账号与初始化列入兼容性检查；集中模型供给和成员运行环境仍需部署后端到端验收。</li>',
 '<li><strong>登录体系</strong>：单机首次注册账号；Hub 首个账号为管理员。两套账号分别管理，没有预置账号密码。</li>',
 '<li><strong>应用体系解耦</strong>：业务应用不再捆绑发行，转为独立交付、按需安装；本次不安装或迁移独立业务应用的数据。</li>',
 '<li><strong>品牌与体验</strong>：智造云AIOS 保留品牌化界面（主题、Logo、登录页）、内嵌离线帮助中心、竖屏/窄屏适配。</li>',
-'<li><strong>部署改进</strong>：按版本锁管理运行环境。Windows 离线依赖不能用于 Linux；离线模型使用还需自行准备权重和依赖，候选包验收状态以发布记录为准。</li>',
+'<li><strong>部署改进</strong>：首包携带固定的离线基线，后续内核按兼容策略独立更新。Windows 离线依赖不能用于 Linux；离线模型使用还需自行准备权重和依赖，候选包验收状态以发布记录为准。</li>',
 '</ul>',
 '</section>',
 sections,
-'<footer>灵泽万川 · 智造云AIOS 2.2.2 — 本页面为内嵌离线文档</footer>',
+'<footer>灵泽万川 · 智造云AIOS 办公版 1.8.0 — 本页面为内嵌离线文档</footer>',
 '</main>',
 '</div>',
 '</body>',
@@ -935,13 +942,13 @@ sections,
   //   zh: /###\s*智造云AIOS如何更新/   en: /###\s*How to update 智造云AIOS/
   const faqZh = ['### 智造云AIOS如何更新', '',
     '- 先获取新发行版安装包或经审查的项目版本，备份数据并停止服务，再按该版本发布说明更新。',
-    '- 单纯重启旧启动器不会下载新发行版源码；启动脚本只按当前版本锁校验运行环境。',
-    '- 控制台内无在线自更新；版本升级一律由管理员在服务器上执行。',
-    '- 2.2.2 完整变更见 帮助中心 → 更新日志。'].join('\n')
+    '- 启动时校验已安装运行时；兼容内核通过独立签名更新任务部署。',
+    '- 离线现场可由管理员导入签名组件。',
+    '- 办公版 1.8.0 变更见 帮助中心 → 更新日志。'].join('\n')
   const faqEn = ['### How to update 智造云AIOS', '',
     '- Obtain the new distribution package or reviewed project revision, back up data, stop the service, and follow its release instructions.',
-    '- Restarting an old launcher does not download a new distribution; scripts validate the runtime against the current version lock.',
-    '- The console does not self-update online; upgrades are always applied on the server by the administrator.'].join('\n')
+    '- The launcher validates the installed runtime. Compatible runtime updates use the signed component channel.',
+    '- Administrators can import signed components for offline sites.'].join('\n')
   writeIndependent(join(consoleDir, 'aios-docs-faq.zh.md'), faqZh + '\n')
   writeIndependent(join(consoleDir, 'aios-docs-faq.en.md'), faqEn + '\n')
   console.log('Console 内嵌帮助文档已生成：aios-docs.html（' + pages.length + ' 个文档章节）')
@@ -1034,7 +1041,7 @@ if (!consoleDir) {
 // 未变则整体跳过（<0.5 秒）。签名包含补丁版本号 PATCH_REV：补丁逻辑变化时
 // 提升该版本即可强制全量重打。--check 与 --docs-only 不走快跳。
 // 标记放在 console 目录之外（运行时随包目录升级整体消失 → 自动全量重打）。
-const PATCH_REV = '2026-10-19-qwenpaw-222-filefix-3'
+const PATCH_REV = '2026-12-08-office-180-post1'
 const sigFile = join(consoleDir, '..', '.aios-console-patch.sig')
 function consoleSignature () {
   const h = createHash('sha1')
@@ -1071,14 +1078,16 @@ let content = original
 content = content.split('avatar:"/qwenpaw.png"').join('avatar:"/qwenpaw.svg"')
 const missing = []
 
-for (const r of REPLACEMENTS) {
-  if (content.includes(r.patched)) continue
-  const idx = findUnpatched(content, r.from, r.patched)
-  if (idx !== -1) {
-    content = content.slice(0, idx) + r.to + content.slice(idx + r.from.length)
-  } else {
-    if (!r.optional) missing.push(r.name)
+for (const rule of REPLACEMENTS) {
+  const variants = [rule, ...(rule.variants || [])]
+  if (variants.some(variant => content.includes(variant.patched))) continue
+  const variant = variants.find(item => findUnpatched(content, item.from, item.patched) !== -1)
+  if (!variant) {
+    if (!rule.optional) missing.push(rule.name)
+    continue
   }
+  const index = findUnpatched(content, variant.from, variant.patched)
+  content = content.slice(0, index) + variant.to + content.slice(index + variant.from.length)
 }
 
 // 主 bundle 同样套用 chunk 级链接清理（幂等，命中与否均可）

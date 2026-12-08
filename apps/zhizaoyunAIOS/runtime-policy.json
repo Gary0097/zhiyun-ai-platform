@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "minVersion": "2.3.0.post1",
+  "maxExclusive": "3.0.0",
+  "blockedVersions": [],
+  "compatibleProductRange": { "min": "1.8.0", "maxExclusive": "2.0.0" }
+}

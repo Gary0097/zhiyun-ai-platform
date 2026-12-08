@@ -72,6 +72,19 @@ class Uninstaller
         return files.Count;
     }
 
+    internal static void RemoveRuntimeTask(string root)
+    {
+        string script = CheckedPath(root, "runtime-update.ps1");
+        if (!File.Exists(script)) return;
+        string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        using (var child = Process.Start(new ProcessStartInfo(shell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\" -Unregister") {
+            UseShellExecute = false, CreateNoWindow = true
+        })) {
+            child.WaitForExit();
+            if (child.ExitCode != 0) throw new IOException("无法移除此安装的内核更新计划任务。");
+        }
+    }
+
     internal static void RemoveIntegration(string root)
     {
         using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RegistryPath)) {
@@ -113,7 +126,7 @@ class UninstallForm : Form
             busy = true; remove.Enabled = false; detail.Text = "正在移除程序文件，请稍候…";
             new Thread(delegate() {
                 string error = null;
-                try { Installer.StopLiveService(root); Uninstaller.RemoveFiles(root); Uninstaller.RemoveIntegration(root); File.Delete(Path.Combine(root, Uninstaller.Manifest)); }
+                try { Installer.StopLiveService(root); Uninstaller.RemoveRuntimeTask(root); Uninstaller.RemoveFiles(root); Uninstaller.RemoveIntegration(root); File.Delete(Path.Combine(root, Uninstaller.Manifest)); }
                 catch (Exception ex) { error = ex.Message; }
                 BeginInvoke(new Action(delegate { busy = false; finished = error == null; remove.Enabled = true; remove.Text = finished ? "完成" : "重试"; detail.Text = finished ? "应用已卸载。你的工作区和配置仍保存在：\n\n" + root : "卸载未完成，可处理问题后重试：\n" + error; }));
             }) { IsBackground = true }.Start();

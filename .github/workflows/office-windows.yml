@@ -1,0 +1,130 @@
+name: Windows offline office installer
+on:
+  push:
+    branches: [codex/aios-office-18-runtime]
+  workflow_dispatch:
+    inputs:
+      runtime_version:
+        description: Stable upstream runtime, blank for the bootstrap snapshot
+        type: string
+      runtime_commit:
+        description: Expected official upstream commit (optional)
+        type: string
+  workflow_call:
+    inputs:
+      runtime_version:
+        type: string
+        default: ''
+      runtime_commit:
+        type: string
+        default: ''
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      AIOS_RUNTIME_VERSION: ${{ inputs.runtime_version }}
+      AIOS_RUNTIME_COMMIT: ${{ inputs.runtime_commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.8.22'
+          enable-cache: false
+      - name: Build the redistributable runtime and office wheelhouse
+        shell: pwsh
+        run: |
+          python scripts/prepare-office-component.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $cache = Join-Path $pwd 'apps/zhizaoyunAIOS/runtime/cache'
+          New-Item -ItemType Directory -Force (Join-Path $cache 'bin') | Out-Null
+          Copy-Item (Get-Command uv.exe).Source (Join-Path $cache 'bin/uv.exe')
+          $env:UV_PYTHON_INSTALL_DIR = Join-Path $cache 'python'
+          uv python install 3.12
+      - name: Prepare offline converter and CJK font
+        run: python scripts/prepare-office-assets.py
+      - name: Package verified bytes and build Windows installer
+        shell: pwsh
+        run: |
+          $version = (Get-Content apps/zhizaoyunAIOS/product.json -Raw | ConvertFrom-Json).version
+          $env:NODE_SRC = (Get-Command node.exe).Source
+          $env:AIOS_BUILD_PYTHON = (Get-Command python.exe).Source
+          node scripts/make-release-package.mjs $version --offline --ref HEAD --no-prune
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/make-exe-installer.mjs $version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zip = "dist/zhiyun-ai-os-v$version-offline-usb.zip"
+          $exe = "dist/zhiyun-ai-os-v$version-setup.exe"
+          python scripts/office-distribution.py audit $zip --require-runtime --require-ocr
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/office-distribution.py audit $exe --require-runtime --require-ocr
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/check-embedded-installer.py $exe $zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: office-windows-internal-candidate
+          path: |
+            dist/*-setup.exe
+            dist/*-setup.exe.sha256
+            dist/aios-runtime-*.zip
+            dist/aios-runtime-*.zip.sha256
+            dist/runtime-build.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  acceptance:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: office-windows-internal-candidate
+          path: candidate
+      - name: Scan and install the actual EXE, exercise offline skills and runtime recovery
+        shell: powershell
+        run: .\scripts\test-windows-bundle.ps1 -Artifacts candidate -InstallRoot (Join-Path $env:RUNNER_TEMP 'AIOS offline 体验')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-office-acceptance-log
+          path: |
+            candidate/acceptance.txt
+            candidate/scan.json
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: office-windows-verified
+          path: |
+            candidate/*-setup.exe
+            candidate/*-setup.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-windows-verified
+          path: |
+            candidate/aios-runtime-*.zip
+            candidate/aios-runtime-*.zip.sha256
+            candidate/runtime-build.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

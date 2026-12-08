@@ -1,12 +1,13 @@
 {
   "schema_version": 1,
   "package": "qwenpaw",
-  "version": "2.2.2",
+  "version": "2.3.0.post1",
   "python": ">=3.11 <3.14",
   "repository": "https://github.com/agentscope-ai/QwenPaw.git",
-  "ref": "v2.2.2",
-  "commit": "5c56644a6e130762a236f8c946103e95a0a1eec8",
+  "ref": "v2.3.0.post1",
+  "commit": "ee58cb1a64f2b21e825c525f73dc44bc7941edea",
   "runtime_dir": "runtime/zhizaoyunAIOS",
   "license": "Apache-2.0",
-  "integration": "embedded-downstream"
+  "integration": "embedded-downstream",
+  "upstream_wheel_sha256": "dffb8d4cd548eeea0e91fe9abaf761b8162bb94c95556659b4b91688409727ac"
 }

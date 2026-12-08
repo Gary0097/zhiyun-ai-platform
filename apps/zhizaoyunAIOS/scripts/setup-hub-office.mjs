@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { bundledOffice, verifyOfficePayload } from './setup-office.mjs'
+import { bundledOffice, verifyOfficePayload, installDocumentTool, documentToolFingerprint } from './setup-office.mjs'
 import { ensureOfficeDependencies, officeDependencySpec, environmentFingerprint } from './ensure-office-deps.mjs'
 
 export async function setupHubOffice(repoRoot, { offline = false, repair = false } = {}) {
@@ -24,6 +24,7 @@ export async function setupHubOffice(repoRoot, { offline = false, repair = false
   const receipt = join(runtimeRoot, 'hub-office.ok')
   const packRoot = join(repoRoot, 'skills', 'office')
   const key = () => createHash('sha256').update(JSON.stringify({
+    documentTool: documentToolFingerprint(appRoot, python),
     payload: readFileSync(office.manifest, 'utf8'),
     wrapper: readFileSync(wrapper).toString('base64'),
     requirements: officeDependencySpec(packRoot).hash,
@@ -45,7 +46,8 @@ export async function setupHubOffice(repoRoot, { offline = false, repair = false
   copyFileSync(wrapper, entry)
   const result = ensureOfficeDependencies({ appRoot, packRoot, offline, forceReinstall: repair, runtime: { runtimeRoot, python } })
   if (!['installed', 'satisfied', 'up-to-date'].includes(result.status)) throw new Error('Hub office dependencies failed: ' + result.status)
-  const probe = spawnSync(python, ['-c', 'import docx,openpyxl,pptx,pypdf,rapidocr_onnxruntime'], { encoding: 'utf8', timeout: 120000 })
+  installDocumentTool(appRoot, python)
+  const probe = spawnSync(python, ['-I', '-c', 'import aios_documents,docx,openpyxl,pptx,pypdf,rapidocr_onnxruntime'], { encoding: 'utf8', timeout: 120000 })
   if (probe.status !== 0) throw new Error('Hub office imports failed')
   const version = spawnSync(entry, ['--headless', '--version'], { encoding: 'utf8', timeout: 30000 })
   if (version.status !== 0 || !version.stdout.includes('LibreOffice')) throw new Error('Hub office wrapper cannot launch')

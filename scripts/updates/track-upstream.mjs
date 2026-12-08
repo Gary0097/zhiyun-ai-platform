@@ -1,21 +1,21 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
-import { compare } from './protocol.mjs'
+import { compareRuntimeVersions } from './runtime-protocol.mjs'
 
 export async function track(api, current, repository) {
   const upstream = 'agentscope-ai/QwenPaw'
   const release = await api(`/repos/${upstream}/releases/latest`)
   if (release.draft || release.prerelease) throw Error('上游不是正式发布')
   const version = release.tag_name?.replace(/^v/, '')
-  if (compare(version, current) <= 0) return 'No newer stable release'
+  if (compareRuntimeVersions(version, current) <= 0) return 'No newer stable release'
   const commit = await api(`/repos/${upstream}/commits/${encodeURIComponent(release.tag_name)}`)
   if (!/^[a-f0-9]{40}$/.test(commit.sha)) throw Error('上游提交无效')
   const marker = `<!-- aios-upstream:${version} -->`
   // Include closed issues: an intentionally rejected upgrade must not reopen daily.
   for (let page = 1; ; page++) {
     const issues = await api(`/repos/${repository}/issues?state=all&per_page=100&page=${page}`)
-    if (issues.some(i => !i.pull_request && (i.body?.includes(marker) || i.title?.includes(`QwenPaw ${version}`)))) return `Already tracked ${version}`
+    if (issues.some(i => !i.pull_request && (i.body?.includes(marker) || i.title?.trim().endsWith(`QwenPaw ${version}`)))) return `Already tracked ${version}`
     if (issues.length < 100) break
   }
   await api(`/repos/${repository}/issues`, {

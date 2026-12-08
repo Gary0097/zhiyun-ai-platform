@@ -2,7 +2,7 @@
 name: office-excel
 description: "Excel/表格/.xlsx/.csv 读写、清洗、公式、图表与数据分析。触发：Excel、报表、汇总、对账、透视、数据分析。"
 metadata:
-  version: "1.0.0"
+  version: "1.8.0"
   qwenpaw:
     emoji: "📈"
 ---
@@ -11,10 +11,10 @@ metadata:
 
 ## 1. 环境自检（办公版已预装，直接用）
 
-openpyxl / pandas 已由启动器预装，不要在对话中重复安装；仅 import 报缺失时才补装：
+openpyxl / pandas 已由启动器预装，不要在对话中重复安装；出现模块缺失时请用原离线介质修复：
 
 ```bash
-python -c "import openpyxl; print(openpyxl.__version__)"   # 缺失时: pip install openpyxl
+python -c "import openpyxl; print(openpyxl.__version__)"
 python -c "import pandas; print(pandas.__version__)"       # 预装自带；缺失时: pip install pandas
 soffice --version    # 可选：重算公式/导 PDF 需要 LibreOffice
 ```

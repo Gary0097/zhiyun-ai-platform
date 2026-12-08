@@ -2,12 +2,14 @@
 name: office-browser
 description: "浏览器操控：打开网页、自动填表、抓取、下载、截图验证。触发：浏览器、网页操作、自动填表、爬取、打开网站。"
 metadata:
-  version: "1.0.0"
+  version: "1.8.0"
   qwenpaw:
     emoji: "🌐"
 ---
 
 # 办公技能 · 浏览器操控
+
+无公网环境使用现场已配置的浏览器和获准访问的内网站点。浏览器工具或驱动不可用时报告配置状态，现场任务不自动下载驱动。
 
 ## 1. 使用原则
 
@@ -26,7 +28,7 @@ metadata:
    → 4. 填写或点击 → 5. 再次读取确认结果。
 
 ```python
-# QwenPaw 2.2.1 Browser SDK（不是 Playwright，先读内置 browser 技能）
+# QwenPaw Browser SDK（不是 Playwright，先读内置 browser 技能）
 browser = await Browser.connect(identity="guest")
 page = await browser.open("https://example.com")
 obs = await page.snapshot()              # 感知，核对 obs.text

@@ -20,6 +20,8 @@ def main(root, output, single_port, hub_port):
     if os.name != 'nt':
         raise RuntimeError('Windows process-tree acceptance; use Windows')
     app = root / 'apps/zhizaoyunAIOS'
+    lock = json.loads((app / 'qwenpaw.lock.json').read_text(encoding='utf-8'))
+    expected_version = lock['version']
     workspace = app / 'workspace'
     # Prevent accidentally registering test accounts in an existing installation.
     marker = root / '.synthetic-runtime-acceptance'
@@ -70,7 +72,7 @@ def main(root, output, single_port, hub_port):
                 if kind == 'app':
                     assert state['enabled'] and state['has_users']
                     version = request(port, '/api/version')
-                    assert '2.2.2' in str(version), version
+                    assert version['version'] == expected_version, version
                     try:
                         request(port, '/api/auth/verify')
                     except urllib.error.HTTPError as exc:
@@ -87,7 +89,7 @@ def main(root, output, single_port, hub_port):
                         assert response.read() == sample.read_bytes()
                 else:
                     # Existing downstream safe-bind query must still understand the
-                    # actual 2.2.2 database after first-admin registration.
+                    # actual Hub database after first-admin registration.
                     check = subprocess.run([str(python), str(app / 'scripts/hub-bind-host.py')],
                                            env=env, capture_output=True, text=True, check=True)
                     assert check.stdout.strip() == '0.0.0.0', check.stdout

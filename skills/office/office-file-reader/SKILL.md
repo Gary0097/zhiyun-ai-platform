@@ -2,7 +2,7 @@
 name: office-file-reader
 description: "任意文件读取分流入口：文本直读（编码检测、大文件分段），Office/PDF/图片分流对应技能。触发：读取文件、总结文档、乱码。"
 metadata:
-  version: "1.0.0"
+  version: "1.8.0"
   qwenpaw:
     emoji: "📂"
 ---
@@ -11,6 +11,12 @@ metadata:
 
 本技能是"给我看看这个文件"的**统一入口**：先识别类型，再路由到正确技能，
 避免用错误的方式打开文件浪费时间。
+
+对支持的 PDF、图片和 Office 文件，直接用工作区的 Python 执行：
+```sh
+python -I -m aios_documents "待识别文件.pdf" "识别明细.json"
+```
+该命令读取 DOCX 的正文及表格、XLSX/XLSM 的单元格和值或公式、PPTX 的文字与表格。如果 Office 文件含扫描图，可先用随包 LibreOffice 导出 PDF 副本，再逐页补识别。页码以渲染后的 PDF 为准。
 
 ## 1. 分流表（第一步永远是它）
 
@@ -21,7 +27,7 @@ metadata:
 | .xlsx / .xls / .xlsm / .csv(复杂) | 扩展名 | `office-excel`（.xls 先转换；.xlsm 用 keep_vba=True 保留宏，不执行宏） |
 | .pptx / .ppt | 扩展名 | `office-ppt`（.ppt 先用 LibreOffice 转 .pptx） |
 | .pdf | 扩展名 | `office-pdf`（扫描件再转 `office-ocr`） |
-| 图片：png / jpg / webp / bmp | 扩展名 | 提取文字 → `office-ocr`；看内容用看图工具 |
+| 图片：png / jpg / webp / bmp / tif / tiff | 扩展名 | 提取文字 → `office-ocr`；看内容用看图工具 |
 | .zip / .rar / 7z | 扩展名 | shell 解压到 `解压_<文件名>/` 后逐个分流 |
 | 未知/无扩展名 | `file` 命令 / 头字节 | 报告实际类型，向用户确认处理方式 |
 

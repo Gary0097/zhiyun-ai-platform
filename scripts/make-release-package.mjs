@@ -63,6 +63,29 @@ const pawappsLock = existsSync(pawappsLockPath)
 // 运行时版本以被打包 ref 的锁为准（--ref 重建旧版本时清单不得错报）
 const qwenpawLock = JSON.parse(readFileSync(join(workDir, 'apps', 'zhizaoyunAIOS', 'qwenpaw.lock.json'), 'utf8'))
 const officeLockPath = join(workDir, 'apps', 'zhizaoyunAIOS', 'office-windows.lock.json')
+const buildReceiptPath = join(distDir, 'runtime-build.json')
+const wheelBuild = offline && process.platform === 'win32' && existsSync(buildReceiptPath)
+if (offline && existsSync(join(workDir, 'apps/zhizaoyunAIOS/product.json')) && !wheelBuild) {
+  throw new Error('Run prepare-office-component.py before building the offline Windows edition')
+}
+if (wheelBuild) {
+  if (cacheArchive) throw new Error('A standalone wheels component requires a fresh matching wheelhouse')
+  const product = JSON.parse(readFileSync(join(workDir, 'apps/zhizaoyunAIOS/product.json')))
+  if (product.version !== version) throw new Error('Product version differs from requested installer version')
+  const receipt = JSON.parse(readFileSync(buildReceiptPath))
+  const wheels = join(root, 'apps/zhizaoyunAIOS/runtime/cache/wheels')
+  const names = readdirSync(wheels).filter(name => name.endsWith('.whl')).sort()
+  if (JSON.stringify(names) !== JSON.stringify(Object.keys(receipt.wheels).sort()) ||
+      !names.includes(`qwenpaw-${receipt.componentVersion}-py3-none-any.whl`)) throw new Error('Stale runtime build receipt')
+  for (const name of names) {
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(join(wheels, name))) hash.update(chunk)
+    if (hash.digest('hex') !== receipt.wheels[name]) throw new Error('Changed runtime wheel: ' + name)
+  }
+  Object.assign(qwenpawLock, {version: receipt.componentVersion, ref: 'v' + receipt.componentVersion, commit: receipt.sourceCommit})
+  writeFileSync(join(workDir, 'apps/zhizaoyunAIOS/qwenpaw.lock.json'), JSON.stringify(qwenpawLock, null, 2) + '\n')
+  copyFileSync(buildReceiptPath, join(workDir, 'apps/zhizaoyunAIOS/runtime-build.json'))
+}
 let officeLock
 if (process.platform === 'win32' && existsSync(officeLockPath)) {
   officeLock = JSON.parse(readFileSync(officeLockPath, 'utf8'))
@@ -104,7 +127,7 @@ if (offline) {
   const hubProbe = existsSync(hubExe)
     ? spawnSync(hubExe, ['hub', '--help'], { stdio: 'ignore', timeout: 60000 })
     : { status: 1 }
-  if (hubProbe.status !== 0) {
+  if (!wheelBuild && hubProbe.status !== 0) {
     console.error('离线包要求本机 Hub 运行环境可执行 qwenpaw hub（依赖才会完整进入缓存）；请先成功启动一次 Hub 再打包。')
     process.exit(1)
   }
@@ -133,7 +156,16 @@ if (offline) {
       }
     }
     console.log(`内嵌 runtime/${part}（${dirSizeMb(src)} MB）...`)
-    if (!cacheArchive || part !== 'cache') cpSync(src, join(pkgRuntime, part), { recursive: true })
+    if (wheelBuild && part === 'cache') {
+      // Package only public redistributable inputs; local uv download caches may contain unsanitized upstream wheels.
+      for (const component of ['bin', 'wheels']) cpSync(join(src, component), join(pkgRuntime, part, component), { recursive: true })
+      const pythonTarget = join(pkgRuntime, part, 'python')
+      mkdirSync(pythonTarget, { recursive: true })
+      for (const entry of readdirSync(join(src, 'python'), { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.isSymbolicLink() || !existsSync(join(src, 'python', entry.name, 'python.exe'))) continue
+        cpSync(join(src, 'python', entry.name), join(pythonTarget, entry.name), { recursive: true, dereference: true })
+      }
+    } else if (!cacheArchive || part !== 'cache') cpSync(src, join(pkgRuntime, part), { recursive: true })
   }
   if (officeLock) {
     // ONNX/OpenCV require MSVCP, which python-build-standalone does not ship.
@@ -144,6 +176,7 @@ if (offline) {
     for (const home of readdirSync(pythonCache, { withFileTypes: true })) {
       // uv also exposes a junction named cpython-3.12; ZIP export expands it
       // into a separate home, so both names need the same app-local DLLs.
+      if (wheelBuild && !existsSync(join(pkgRuntime, 'cache', 'python', home.name, 'python.exe'))) continue
       if (!existsSync(join(pythonCache, home.name, 'python.exe'))) continue
       const target = join(pkgRuntime, 'cache', 'python', home.name)
       mkdirSync(target, { recursive: true })
@@ -283,7 +316,7 @@ try {
     run(`cd "${workDir}" && zip -r -q "${zipPath}" . -x '.git'`)
   }
   if (offline && officeLock) {
-    const python = join(root, 'apps', 'zhizaoyunAIOS', 'runtime', 'qwenpaw-hub', 'venv', 'Scripts', 'python.exe')
+    const python = wheelBuild ? (process.env.AIOS_BUILD_PYTHON || 'python') : join(root, 'apps', 'zhizaoyunAIOS', 'runtime', 'qwenpaw-hub', 'venv', 'Scripts', 'python.exe')
     try {
       execFileSync(python, [join(root, 'scripts', 'verify-office-offline-cache.py'), '--archive', zipPath, '--scratch', join(root, 'apps', 'zhizaoyunAIOS', 'runtime', 'office-build')], { stdio: 'inherit' })
     } catch (error) {

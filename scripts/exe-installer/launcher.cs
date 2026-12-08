@@ -243,6 +243,20 @@ class TrayContext : ApplicationContext
 
     public int ExitCode { get; private set; }
 
+    void OpenRuntimeUpdate(bool offline)
+    {
+        string dialog = Path.Combine(_here, "scripts", "updates", "runtime-dialog.ps1");
+        try {
+            var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            Process.Start(new ProcessStartInfo(shell,
+                "-NoProfile -STA -ExecutionPolicy RemoteSigned -File \"" + dialog + "\"" + (offline ? " -Offline" : "")) {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _here
+            });
+        } catch (Exception ex) {
+            MessageBox.Show(ex.Message, "内核更新", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
     public TrayContext(string here, string serviceEntry)
     {
         _here = here;
@@ -255,7 +269,11 @@ class TrayContext : ApplicationContext
         _stopItem = new MenuItem("停止后台服务", delegate { Stop(); });
         menu.MenuItems.Add(_startItem);
         menu.MenuItems.Add(_stopItem);
-        menu.MenuItems.Add("检查软件更新", delegate {
+        if (File.Exists(Path.Combine(_here, "runtime-update.ps1"))) {
+            menu.MenuItems.Add("检查内核更新", delegate { OpenRuntimeUpdate(false); });
+            menu.MenuItems.Add("导入离线内核更新", delegate { OpenRuntimeUpdate(true); });
+        }
+        menu.MenuItems.Add("检查整套软件更新", delegate {
             string updater = Path.Combine(_here, "update-ai-os.ps1");
             if (!File.Exists(updater)) {
                 MessageBox.Show("此安装缺少更新入口，请安装启用在线更新的新版安装包。", "智造云 AIOS");

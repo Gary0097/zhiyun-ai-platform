@@ -47,7 +47,8 @@ def run(output):
     import pypdfium2 as pdfium
 
     label = "办公能力测试（合成数据）"
-    font = next((p for p in [Path("C:/Windows/Fonts/msyh.ttc"), Path("C:/Windows/Fonts/simhei.ttf"),
+    font = next((p for p in [Path(__file__).resolve().parents[1] / "extras/libreoffice/share/fonts/truetype/NotoSansSC.ttf",
+                             Path("C:/Windows/Fonts/msyh.ttc"), Path("C:/Windows/Fonts/simhei.ttf"),
                               Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")] if p.exists()), None)
     image = output / "测试素材.png"
     im = Image.new("RGB", (1400, 500), "white")
