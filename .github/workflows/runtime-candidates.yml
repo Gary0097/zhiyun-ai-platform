@@ -1,0 +1,23 @@
+name: Runtime component qualification
+on:
+  schedule:
+    - cron: '19 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [codex/aios-office-18-runtime]
+    paths:
+      - '.github/workflows/runtime-candidates.yml'
+permissions:
+  contents: read
+jobs:
+  windows-preflight:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Verify Windows packaging toolchain
+        shell: pwsh
+        run: |
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          if (!(Test-Path $compiler)) { throw 'Missing Windows x64 installer compiler' }
+          Get-Command msiexec.exe, tar.exe, powershell.exe -ErrorAction Stop | Select-Object Name, Source
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name, Free
